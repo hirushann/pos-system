@@ -43,3 +43,7 @@ next-env.d.ts
 # backups
 /backups/
 
+
+# maintenance mode switch (npm run down / up)
+.maintenance
+.suspended
