@@ -7,22 +7,44 @@ import { Printer, ArrowLeft } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
 import type { ReceiptData } from '@/src/actions/sales';
+import { logoUrl } from '@/src/lib/logo';
+import {
+  DEFAULT_INVOICE_TEMPLATE,
+  headerLinesOf,
+  type InvoiceTemplate,
+} from '@/src/lib/invoice-template';
 
 interface ReceiptViewProps {
   data: ReceiptData;
+  /** What to print (logo, customer, cashier, payment, extra header lines). */
+  template?: InvoiceTemplate;
   isReprint?: boolean;
+  /** Settings preview: no toolbar, no auto-print. */
+  preview?: boolean;
+  /** Logo to show instead of the saved one (Settings preview of a picked file). */
+  logoSrc?: string;
 }
 
-export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
+export function ReceiptView({
+  data,
+  template = DEFAULT_INVOICE_TEMPLATE,
+  isReprint,
+  preview,
+  logoSrc = logoUrl('invoice'),
+}: ReceiptViewProps) {
   const { sale, items, shop, cashierName } = data;
+  const headerLines = headerLinesOf(template);
 
   const paymentMethodName = sale.paymentMethod.toUpperCase();
   const isVoided = sale.status === 'voided';
 
   // Automatically trigger print on mount
   React.useEffect(() => {
-    const timer = setTimeout(() => {
+    if (preview) return;
+    const timer = setTimeout(async () => {
       try {
+        // Wait for the logo to be decoded so it is in the printout
+        await Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => undefined)));
         window.print();
       } catch {
         // User may have cancelled or browser blocked
@@ -30,28 +52,30 @@ export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
     }, 400);
 
     return () => clearTimeout(timer);
-  }, []);
+  }, [preview]);
 
   return (
-    <div className="min-h-screen bg-muted/40 py-6 px-3 flex flex-col items-center">
+    <div className={preview ? 'flex flex-col items-center' : 'min-h-screen bg-muted/40 py-6 px-3 flex flex-col items-center'}>
       {/* Screen action toolbar - hidden during printing */}
-      <div className="mb-6 flex items-center justify-between gap-3 w-full max-w-[80mm] print:hidden">
-        <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
-          <Link href="/checkout">
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to POS</span>
-          </Link>
-        </Button>
+      {!preview && (
+        <div className="mb-6 flex items-center justify-between gap-3 w-full max-w-[80mm] print:hidden">
+          <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+            <Link href="/checkout">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to POS</span>
+            </Link>
+          </Button>
 
-        <Button
-          onClick={() => window.print()}
-          size="sm"
-          className="gap-1.5 text-xs font-semibold shadow-xs"
-        >
-          <Printer className="h-3.5 w-3.5" />
-          <span>Print Receipt</span>
-        </Button>
-      </div>
+          <Button
+            onClick={() => window.print()}
+            size="sm"
+            className="gap-1.5 text-xs font-semibold shadow-xs"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            <span>Print Receipt</span>
+          </Button>
+        </div>
+      )}
 
       {/* 80mm Thermal Receipt Container */}
       <div
@@ -75,6 +99,10 @@ export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
 
         {/* Shop Header */}
         <div className="text-center space-y-0.5 pb-2">
+          {template.showLogo && (
+            // eslint-disable-next-line @next/next/no-img-element -- must load before the page prints
+            <img src={logoSrc} alt="" className="mx-auto mb-1 h-12 w-auto max-w-[50mm] object-contain grayscale" />
+          )}
           <h1 className="text-sm font-black uppercase tracking-tight leading-snug">
             {shop.shopName}
           </h1>
@@ -88,6 +116,11 @@ export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
               Tel: {shop.phone}
             </p>
           )}
+          {headerLines.map((line, i) => (
+            <p key={i} className="text-[11px] leading-tight text-neutral-800">
+              {line}
+            </p>
+          ))}
         </div>
 
         <div className="border-b border-dashed border-neutral-400 my-2" />
@@ -102,17 +135,19 @@ export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
             <span className="text-neutral-600">Date/Time:</span>
             <span>{formatColomboTimestamp(sale.createdAt)}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-600">Cashier:</span>
-            <span className="font-semibold">{cashierName}</span>
-          </div>
-          {sale.customerName && (
+          {template.showCashier && (
+            <div className="flex justify-between">
+              <span className="text-neutral-600">Cashier:</span>
+              <span className="font-semibold">{cashierName}</span>
+            </div>
+          )}
+          {template.showCustomer && sale.customerName && (
             <div className="flex justify-between">
               <span className="text-neutral-600">Customer:</span>
               <span>{sale.customerName}</span>
             </div>
           )}
-          {sale.vehicleNo && (
+          {template.showCustomer && sale.vehicleNo && (
             <div className="flex justify-between">
               <span className="text-neutral-600">Vehicle No:</span>
               <span className="font-bold uppercase">{sale.vehicleNo}</span>
@@ -178,33 +213,35 @@ export function ReceiptView({ data, isReprint }: ReceiptViewProps) {
         <div className="border-b border-dashed border-neutral-400 my-2" />
 
         {/* Payment Details */}
-        <div className="space-y-1 text-[11px]">
-          <div className="flex justify-between">
-            <span className="text-neutral-600">Payment Method:</span>
-            <span className="font-bold">{paymentMethodName}</span>
+        {template.showPayment && (
+          <div className="space-y-1 text-[11px]">
+            <div className="flex justify-between">
+              <span className="text-neutral-600">Payment Method:</span>
+              <span className="font-bold">{paymentMethodName}</span>
+            </div>
+
+            {sale.paymentMethod === 'cheque' && sale.chequeNumber && (
+              <div className="flex justify-between">
+                <span className="text-neutral-600">Cheque No:</span>
+                <span className="tabular-nums font-semibold">{sale.chequeNumber}</span>
+              </div>
+            )}
+
+            {sale.amountTendered && (
+              <div className="flex justify-between">
+                <span className="text-neutral-600">Cash Tendered:</span>
+                <span className="tabular-nums font-semibold">{formatLKR(sale.amountTendered)}</span>
+              </div>
+            )}
+
+            {sale.changeGiven && (
+              <div className="flex justify-between font-bold text-neutral-900">
+                <span>Change Due:</span>
+                <span className="tabular-nums">{formatLKR(sale.changeGiven)}</span>
+              </div>
+            )}
           </div>
-
-          {sale.paymentMethod === 'cheque' && sale.chequeNumber && (
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Cheque No:</span>
-              <span className="tabular-nums font-semibold">{sale.chequeNumber}</span>
-            </div>
-          )}
-
-          {sale.amountTendered && (
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Cash Tendered:</span>
-              <span className="tabular-nums font-semibold">{formatLKR(sale.amountTendered)}</span>
-            </div>
-          )}
-
-          {sale.changeGiven && (
-            <div className="flex justify-between font-bold text-neutral-900">
-              <span>Change Due:</span>
-              <span className="tabular-nums">{formatLKR(sale.changeGiven)}</span>
-            </div>
-          )}
-        </div>
+        )}
 
         <div className="border-b border-dashed border-neutral-400 my-3" />
 

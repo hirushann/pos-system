@@ -26,24 +26,34 @@ import {
   Landmark,
   CreditCard,
   Phone,
+  Undo2,
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
 import { VoidSaleDialog } from './void-sale-dialog';
 import { DeleteSaleDialog } from './delete-sale-dialog';
 import { SaleChequeInfo } from './sale-cheque-info';
+import { ReturnSaleDialog } from './return-sale-dialog';
 import type { SaleDetail } from '@/src/data/sales';
+import type { SaleReturnRecord } from '@/src/lib/returns-ops';
 
 interface SaleDetailViewProps {
   sale: SaleDetail;
+  returns: SaleReturnRecord[];
   isOwner: boolean;
 }
 
-export function SaleDetailView({ sale, isOwner }: SaleDetailViewProps) {
+export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) {
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
 
+  const [isReturnDialogOpen, setIsReturnDialogOpen] = React.useState(false);
+
   const isVoided = sale.status === 'voided';
+  const returnedQty = new Map<number, number>();
+  for (const r of returns) for (const i of r.items) returnedQty.set(i.saleItemId, (returnedQty.get(i.saleItemId) ?? 0) + i.quantity);
+  const totalRefunded = returns.reduce((sum, r) => sum + Number(r.refundAmount), 0);
+  const canReturn = !isVoided && sale.items.some((i) => (returnedQty.get(i.id) ?? 0) < i.quantity);
 
   const handlePrint = () => {
     const invoiceUrl = `/sales/${sale.id}/invoice?reprint=true`;
@@ -99,7 +109,21 @@ export function SaleDetailView({ sale, isOwner }: SaleDetailViewProps) {
             <span>Reprint Invoice</span>
           </Button>
 
-          {isOwner && !isVoided && (
+          {canReturn && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsReturnDialogOpen(true)}
+              className="gap-1.5 text-xs font-semibold"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span>Return Items</span>
+            </Button>
+          )}
+
+          {/* A sale with returns cannot be voided: the refunds already went out */}
+          {isOwner && !isVoided && returns.length === 0 && (
             <Button
               type="button"
               variant="destructive"
@@ -112,7 +136,8 @@ export function SaleDetailView({ sale, isOwner }: SaleDetailViewProps) {
             </Button>
           )}
 
-          {isOwner && (
+          {/* Only voided sales can be deleted; a completed sale is voided first */}
+          {isOwner && isVoided && (
             <Button
               type="button"
               variant="outline"
@@ -288,6 +313,57 @@ export function SaleDetailView({ sale, isOwner }: SaleDetailViewProps) {
         </div>
       </div>
 
+      {returns.length > 0 && (
+        <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
+          <div className="flex items-center justify-between border-b bg-muted/30 px-4 py-3">
+            <h2 className="text-sm font-bold">Returns ({returns.length})</h2>
+            <span className="text-xs text-muted-foreground">
+              Total refunded:{' '}
+              <strong className="font-mono text-destructive">{formatLKR(totalRefunded.toFixed(2))}</strong>
+            </span>
+          </div>
+          <div className="divide-y">
+            {returns.map((r) => (
+              <div key={r.id} className="space-y-2 p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    Return #{r.id} · {formatColomboTimestamp(r.createdAt)} · by {r.createdByName}
+                  </span>
+                  <span className="font-mono font-bold text-destructive">
+                    -{formatLKR(r.refundAmount)} ({r.refundMethod === 'cash' ? 'Cash' : 'Card'})
+                  </span>
+                </div>
+                <p className="text-muted-foreground">Reason: {r.reason}</p>
+                <ul className="space-y-0.5">
+                  {r.items.map((i) => (
+                    <li key={i.saleItemId} className="flex justify-between gap-2">
+                      <span>
+                        <span className="font-mono font-bold">{i.partNumber}</span> {i.productName} × {i.quantity}
+                        {!i.restocked && (
+                          <Badge variant="outline" className="ml-2 text-[10px] text-amber-700 dark:text-amber-400">
+                            Damaged, not restocked
+                          </Badge>
+                        )}
+                      </span>
+                      <span className="font-mono tabular-nums">{formatLKR(i.refundAmount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {canReturn && (
+        <ReturnSaleDialog
+          open={isReturnDialogOpen}
+          onOpenChange={setIsReturnDialogOpen}
+          sale={sale}
+          returnedQty={returnedQty}
+        />
+      )}
+
       {/* Void Dialog Modal */}
       {isOwner && (
         <VoidSaleDialog
@@ -299,13 +375,12 @@ export function SaleDetailView({ sale, isOwner }: SaleDetailViewProps) {
       )}
 
       {/* Delete Dialog Modal */}
-      {isOwner && (
+      {isOwner && isVoided && (
         <DeleteSaleDialog
           open={isDeleteDialogOpen}
           onOpenChange={setIsDeleteDialogOpen}
           saleId={sale.id}
           receiptNumber={sale.receiptNumber}
-          isVoided={isVoided}
           redirectTo="/sales"
         />
       )}

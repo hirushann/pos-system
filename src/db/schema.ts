@@ -12,6 +12,8 @@ import {
   unique,
   uniqueIndex,
   date,
+  mediumblob,
+  json,
   type AnyMySqlColumn,
 } from 'drizzle-orm/mysql-core';
 import { ts, nowSql } from './columns';
@@ -199,6 +201,8 @@ export const sales = mysqlTable(
   {
     id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
     receiptNumber: varchar('receipt_number', { length: 255 }).notNull().unique(),
+    // Set by the register once per cart, so a retried request can't record the sale twice
+    clientSaleId: varchar('client_sale_id', { length: 36 }).unique(),
     cashierId: varchar('cashier_id', { length: 255 })
       .notNull()
       .references(() => user.id),
@@ -275,6 +279,91 @@ export const saleItems = mysqlTable(
 );
 
 // ---------------------------------------------------------------------------
+// Sale returns (customer brings items back; money refunded on the day of the return)
+// ---------------------------------------------------------------------------
+export const saleReturns = mysqlTable(
+  'sale_returns',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    saleId: bigint('sale_id', { mode: 'number' })
+      .notNull()
+      .references(() => sales.id),
+    /** cash | card: how the money went back to the customer. */
+    refundMethod: varchar('refund_method', { length: 16 }).notNull(),
+    refundAmount: decimal('refund_amount', { precision: 12, scale: 2 }).notNull(),
+    reason: text('reason').notNull(),
+    createdBy: varchar('created_by', { length: 255 })
+      .notNull()
+      .references(() => user.id),
+    createdAt: ts('created_at').notNull().default(nowSql),
+  },
+  (t) => [
+    check('sale_returns_refund_method_check', sql`${t.refundMethod} IN ('cash', 'card')`),
+    check('sale_returns_refund_amount_check', sql`${t.refundAmount} >= 0`),
+    index('sale_returns_sale_id_idx').on(t.saleId),
+    index('sale_returns_created_at_idx').on(t.createdAt),
+  ],
+);
+
+export const saleReturnItems = mysqlTable(
+  'sale_return_items',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    returnId: bigint('return_id', { mode: 'number' })
+      .notNull()
+      .references(() => saleReturns.id, { onDelete: 'cascade' }),
+    saleItemId: bigint('sale_item_id', { mode: 'number' })
+      .notNull()
+      .references(() => saleItems.id),
+    productId: bigint('product_id', { mode: 'number' })
+      .notNull()
+      .references(() => products.id),
+    quantity: int('quantity').notNull(),
+    /** This line's share of the refund (its price less its share of the sale discount). */
+    refundAmount: decimal('refund_amount', { precision: 12, scale: 2 }).notNull(),
+    /** Cost per unit at the time of sale, for profit reports. */
+    unitCost: decimal('unit_cost', { precision: 12, scale: 2 }).notNull().default('0'),
+    /** False when the item was damaged and not put back on the shelf. */
+    restocked: boolean('restocked').notNull().default(true),
+  },
+  (t) => [
+    check('sale_return_items_quantity_check', sql`${t.quantity} > 0`),
+    index('sale_return_items_return_id_idx').on(t.returnId),
+    index('sale_return_items_sale_item_id_idx').on(t.saleItemId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// End-of-day cash-up (one per shop per day, single shared drawer)
+// ---------------------------------------------------------------------------
+export const cashUps = mysqlTable(
+  'cash_ups',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    /** Colombo calendar day being closed. */
+    businessDate: date('business_date', { mode: 'string' }).notNull().unique(),
+    openingFloat: decimal('opening_float', { precision: 12, scale: 2 }).notNull(),
+    // Figures as they were when the day was closed (later sales don't change them)
+    cashSales: decimal('cash_sales', { precision: 12, scale: 2 }).notNull(),
+    cashRefunds: decimal('cash_refunds', { precision: 12, scale: 2 }).notNull(),
+    expectedCash: decimal('expected_cash', { precision: 12, scale: 2 }).notNull(),
+    countedCash: decimal('counted_cash', { precision: 12, scale: 2 }).notNull(),
+    /** counted - expected: negative = short, positive = over. */
+    difference: decimal('difference', { precision: 12, scale: 2 }).notNull(),
+    cashSalesCount: int('cash_sales_count').notNull().default(0),
+    notes: text('notes'),
+    closedBy: varchar('closed_by', { length: 255 })
+      .notNull()
+      .references(() => user.id),
+    closedAt: ts('closed_at').notNull().default(nowSql),
+  },
+  (t) => [
+    check('cash_ups_opening_float_check', sql`${t.openingFloat} >= 0`),
+    check('cash_ups_counted_cash_check', sql`${t.countedCash} >= 0`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
 // Stock Movements (Ledger of all stock changes)
 // ---------------------------------------------------------------------------
 export const stockMovements = mysqlTable(
@@ -299,7 +388,7 @@ export const stockMovements = mysqlTable(
     check('stock_movements_qty_after_check', sql`${t.qtyAfter} >= 0`),
     check(
       'stock_movements_reason_check',
-      sql`${t.reason} IN ('opening', 'sale', 'void', 'received', 'adjustment', 'supplier_return')`,
+      sql`${t.reason} IN ('opening', 'sale', 'void', 'return', 'received', 'adjustment', 'supplier_return')`,
     ),
     index('stock_movements_product_id_idx').on(t.productId),
     index('stock_movements_sale_id_idx').on(t.saleId),
@@ -330,6 +419,13 @@ export const settings = mysqlTable(
     cashierMaxDiscountPct: decimal('cashier_max_discount_pct', { precision: 5, scale: 2 })
       .notNull()
       .default('5.00'),
+    // Company logo (PNG/JPEG bytes), served by /api/logo; null = the built-in logo
+    logo: mediumblob('logo', { mode: 'buffer' }),
+    logoType: varchar('logo_type', { length: 32 }),
+    // Invoice paper size and what prints; read with parseInvoiceTemplate (null = defaults)
+    invoiceTemplate: json('invoice_template'),
+    // Roll barcode-label size in mm; read with parseLabelSize (null = 50 x 25)
+    labelSize: json('label_size'),
     updatedAt: ts('updated_at')
       .notNull()
       .default(nowSql)

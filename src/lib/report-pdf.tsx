@@ -66,7 +66,7 @@ const s = StyleSheet.create({
   // header
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 10, borderBottomWidth: 2, borderBottomColor: C.navy },
   brand: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
-  logo: { width: 40, height: 40, marginRight: 10 },
+  logo: { width: 40, height: 40, marginRight: 10, objectFit: 'contain' },
   shopName: { fontSize: 15, fontFamily: 'Helvetica-Bold', color: C.navy },
   shopMeta: { fontSize: 8.5, color: C.muted, marginTop: 2 },
   titleBox: { alignItems: 'flex-end' },
@@ -271,6 +271,7 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
   const orders = dailySales.reduce((n, r) => n + r.salesCount, 0);
   const revenue = sum(dailySales.map((r) => r.revenue));
   const discount = sum(dailySales.map((r) => r.discount));
+  const refunds = sum(dailySales.map((r) => r.refunds));
   const profit = sum(dailySales.map((r) => r.profit));
   const cash = sum(dailySales.map((r) => r.cash));
   const card = sum(dailySales.map((r) => r.card));
@@ -324,7 +325,7 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
         <View style={s.tileRow}>
           <Tile label="Orders" value={String(orders)} />
           <View style={{ width: 7 }} />
-          <Tile label="Revenue" value={formatLKR(revenue)} />
+          <Tile label="Net revenue" value={formatLKR(revenue)} sub={`Refunds: ${formatLKR(refunds)}`} />
           <View style={{ width: 7 }} />
           <Tile label="Gross profit" value={formatLKR(profit)} />
         </View>
@@ -390,16 +391,17 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
         <DataTable
           emptyText="No sales in this period."
           rows={dailySales}
-          footer={['Total', String(orders), formatAmount(revenue), formatAmount(discount), formatAmount(profit), formatAmount(cash), formatAmount(card), formatAmount(cheque)]}
+          footer={['Total', String(orders), formatAmount(revenue), formatAmount(discount), formatAmount(refunds), formatAmount(profit), formatAmount(cash), formatAmount(card), formatAmount(cheque)]}
           columns={[
-            { header: 'Date', width: '14%', bold: true, value: (r) => r.saleDate },
-            { header: 'Sales', width: '7%', align: 'right', value: (r) => String(r.salesCount) },
-            { header: 'Revenue (Rs.)', width: '15%', align: 'right', value: (r) => formatAmount(r.revenue) },
-            { header: 'Disc. (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.discount) },
-            { header: 'Profit (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.profit) },
-            { header: 'Cash (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.cash) },
-            { header: 'Card (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.card) },
-            { header: 'Cheque (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.cheque) },
+            { header: 'Date', width: '13%', bold: true, value: (r) => r.saleDate },
+            { header: 'Sales', width: '6%', align: 'right', value: (r) => String(r.salesCount) },
+            { header: 'Net rev. (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.revenue) },
+            { header: 'Disc. (Rs.)', width: '10%', align: 'right', value: (r) => formatAmount(r.discount) },
+            { header: 'Refunds (Rs.)', width: '10%', align: 'right', value: (r) => formatAmount(r.refunds) },
+            { header: 'Profit (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.profit) },
+            { header: 'Cash (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cash) },
+            { header: 'Card (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.card) },
+            { header: 'Cheque (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cheque) },
           ]}
         />
 

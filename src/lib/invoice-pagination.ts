@@ -13,32 +13,51 @@ export const LINES_PER_FORM = 8;
 export const DESC_CHARS = 50;
 export const PART_CHARS = 13;
 
+export interface FormLimits {
+  itemsPerForm: number;
+  linesPerForm: number;
+  descChars: number;
+  partChars: number;
+}
+
+/** The 9.5in x 5.5in fan-fold form; other paper sizes pass their own limits. */
+const FANFOLD: FormLimits = {
+  itemsPerForm: ITEMS_PER_FORM,
+  linesPerForm: LINES_PER_FORM,
+  descChars: DESC_CHARS,
+  partChars: PART_CHARS,
+};
+
 interface PrintableItem {
   productName: string;
   partNumber: string;
 }
 
 /** Printed lines one item takes: wrapped descriptions and part numbers take more than one. */
-export function itemLines(item: PrintableItem): number {
+export function itemLines(item: PrintableItem, limits: FormLimits = FANFOLD): number {
   return Math.max(
     1,
-    Math.ceil(item.productName.length / DESC_CHARS),
-    Math.ceil(item.partNumber.length / PART_CHARS),
+    Math.ceil(item.productName.length / limits.descChars),
+    Math.ceil(item.partNumber.length / limits.partChars),
   );
 }
 
 /**
- * Splits the items over forms of up to 7 items each, in order.
+ * Splits the items over forms of up to 7 items each (or the given paper's limits), in order.
  * `reservedLines` is space already used on every form (e.g. the VOID banner).
  */
-export function paginateItems<T extends PrintableItem>(items: T[], reservedLines = 0): T[][] {
-  const maxLines = LINES_PER_FORM - reservedLines;
+export function paginateItems<T extends PrintableItem>(
+  items: T[],
+  reservedLines = 0,
+  limits: FormLimits = FANFOLD,
+): T[][] {
+  const maxLines = Math.max(1, limits.linesPerForm - reservedLines);
   const forms: T[][] = [[]];
   let used = 0;
   for (const item of items) {
-    const lines = itemLines(item);
+    const lines = itemLines(item, limits);
     const current = forms[forms.length - 1];
-    if (current.length > 0 && (current.length >= ITEMS_PER_FORM || used + lines > maxLines)) {
+    if (current.length > 0 && (current.length >= limits.itemsPerForm || used + lines > maxLines)) {
       forms.push([]);
       used = 0;
     }

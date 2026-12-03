@@ -4,13 +4,14 @@ import { db } from '@/src/db';
 import { settings } from '@/src/db/schema';
 import { eq } from 'drizzle-orm';
 import { DEFAULT_SHOP } from '@/src/lib/shop-defaults';
+import { parseLabelSize } from '@/src/lib/label-size';
 import { getProductById } from '@/src/data/products';
 import { getOrCreateInternalBarcode } from '@/src/lib/internal-barcode';
 import { LabelsPrintView, QueueItem } from '@/components/labels/labels-print-view';
 
 export const metadata: Metadata = {
-  title: 'Print Barcode Labels | Jayaweera Logistic & Motors',
-  description: 'Print Code 128 barcode labels for thermal printers and A4 sticker sheets.',
+  title: 'Print Barcode Labels',
+  description: 'Print Code 128 barcode labels on roll labels of any size or A4 sticker sheets.',
 };
 
 interface LabelsPageProps {
@@ -25,11 +26,12 @@ export default async function LabelsPage({ searchParams }: LabelsPageProps) {
 
   // Load shop settings for label header
   const [storeSettings] = await db
-    .select({ shopName: settings.shopName })
+    .select({ shopName: settings.shopName, labelSize: settings.labelSize })
     .from(settings)
     .where(eq(settings.id, 1));
 
   const shopName = storeSettings?.shopName || DEFAULT_SHOP.shopName;
+  const labelSize = parseLabelSize(storeSettings?.labelSize);
 
   const params = await searchParams;
   let initialQueueItem: QueueItem | null = null;
@@ -60,6 +62,7 @@ export default async function LabelsPage({ searchParams }: LabelsPageProps) {
   return (
     <LabelsPrintView
       shopName={shopName}
+      savedLabelSize={labelSize}
       initialQueueItem={initialQueueItem}
     />
   );

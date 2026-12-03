@@ -55,7 +55,8 @@ export function SaleSuccessDialog({
       <DialogContent
         className="sm:max-w-md text-center p-6"
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // Enter starts the next sale, unless a button (e.g. Print) has focus: then it presses that button
+          if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
             e.preventDefault();
             onNewSale();
           }

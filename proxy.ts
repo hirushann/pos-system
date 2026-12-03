@@ -68,6 +68,7 @@ export function proxy(request: NextRequest) {
   // Ignore API auth routes, internal Next.js assets, and public files
   if (
     pathname.startsWith('/api/auth') ||
+    pathname === '/api/logo' || // shown on the login page
     pathname.startsWith('/_next') ||
     pathname.includes('.')
   ) {

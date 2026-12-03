@@ -2,9 +2,9 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
-import { Menu, UserCircle, LogOut, ShieldCheck } from 'lucide-react';
-import { BRAND } from '@/src/lib/brand';
+import Link from 'next/link';
+import { Menu, UserCircle, LogOut, ShieldCheck, KeyRound } from 'lucide-react';
+import { logoUrl } from '@/src/lib/logo';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -19,7 +19,7 @@ import { ModeToggle } from '@/components/mode-toggle';
 import { useSidebar } from '@/components/sidebar-context';
 import { authClient, useSession } from '@/src/lib/auth-client';
 
-export function AppHeader() {
+export function AppHeader({ shopName }: { shopName: string }) {
   const router = useRouter();
   const { setMobileOpen } = useSidebar();
   const { data: session } = useSession();
@@ -49,15 +49,16 @@ export function AppHeader() {
 
         {/* Shop Name Placeholder */}
         <div className="flex items-center gap-2">
-          <Image
-            src={BRAND.emblem}
+          {/* eslint-disable-next-line @next/next/no-img-element -- dynamic logo from /api/logo */}
+          <img
+            src={logoUrl()}
             alt=""
             width={32}
             height={32}
             className="h-8 w-8 shrink-0 rounded-md bg-white object-contain"
           />
           <div className="flex flex-col">
-            <span className="font-semibold text-sm sm:text-base leading-tight">{BRAND.name}</span>
+            <span className="font-semibold text-sm sm:text-base leading-tight">{shopName}</span>
             <span className="text-xs text-muted-foreground">Retail Point of Sale</span>
           </div>
         </div>
@@ -106,6 +107,12 @@ export function AppHeader() {
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem asChild className="cursor-pointer gap-2">
+                <Link href="/change-password">
+                  <KeyRound className="h-4 w-4" />
+                  <span>Change password</span>
+                </Link>
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={handleLogout}
                 className="text-destructive focus:bg-destructive/10 focus:text-destructive cursor-pointer gap-2"

@@ -22,7 +22,6 @@ interface DeleteSaleDialogProps {
   onOpenChange: (open: boolean) => void;
   saleId: number;
   receiptNumber: string;
-  isVoided: boolean;
   /** Where to go after deleting (e.g. back to the list from the detail page). Default: stay and refresh. */
   redirectTo?: string;
 }
@@ -32,7 +31,6 @@ export function DeleteSaleDialog({
   onOpenChange,
   saleId,
   receiptNumber,
-  isVoided,
   redirectTo,
 }: DeleteSaleDialogProps) {
   const router = useRouter();
@@ -67,11 +65,7 @@ export function DeleteSaleDialog({
         return;
       }
 
-      toast.success(
-        res.data?.stockRestored
-          ? `Sale ${receiptNumber} deleted. Its items were put back into stock.`
-          : `Sale ${receiptNumber} deleted.`,
-      );
+      toast.success(`Sale ${receiptNumber} deleted.`);
       onOpenChange(false);
       if (redirectTo) router.replace(redirectTo);
       router.refresh();
@@ -110,15 +104,7 @@ export function DeleteSaleDialog({
                 The sale, its items and its stock history lines are removed. It disappears from
                 reports and totals.
               </li>
-              <li>
-                {isVoided ? (
-                  <>Stock is not changed: the void already returned the items to stock.</>
-                ) : (
-                  <>
-                    <strong className="text-foreground">The sold items are put back into stock.</strong>
-                  </>
-                )}
-              </li>
+              <li>Stock is not changed: the void already returned the items to stock.</li>
               <li>The invoice number is not reused, so the numbering will skip this number.</li>
             </ul>
           </div>

@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import {
   ShoppingCart,
@@ -17,6 +16,7 @@ import {
   Printer,
   Truck,
   LayoutDashboard,
+  Wallet,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/sidebar-context';
@@ -35,6 +35,7 @@ import {
 
 import { useSession } from '@/src/lib/auth-client';
 import { BRAND } from '@/src/lib/brand';
+import { logoUrl } from '@/src/lib/logo';
 
 interface NavItem {
   title: string;
@@ -50,13 +51,14 @@ const navItems: NavItem[] = [
   { title: 'Labels', href: '/labels', icon: Printer, ownerOnly: true },
   { title: 'Inventory', href: '/inventory', icon: Boxes },
   { title: 'Sales', href: '/sales', icon: Receipt },
+  { title: 'Cash-up', href: '/cash-up', icon: Wallet },
   { title: 'Suppliers', href: '/suppliers', icon: Truck, ownerOnly: true },
   { title: 'Reports', href: '/reports', icon: BarChart3, ownerOnly: true },
   { title: 'Users', href: '/users', icon: Users, ownerOnly: true },
   { title: 'Settings', href: '/settings', icon: Settings, ownerOnly: true },
 ];
 
-export function AppSidebar() {
+export function AppSidebar({ shopName }: { shopName: string }) {
   const pathname = usePathname();
   const { isCollapsed, toggleCollapse, isMobileOpen, setMobileOpen } = useSidebar();
   const { data: session } = useSession();
@@ -113,15 +115,16 @@ export function AppSidebar() {
         <SheetContent side="left" className="w-72 p-0">
           <SheetHeader className="border-b px-6 py-4 text-left">
             <SheetTitle className="flex items-center gap-2 text-base font-semibold">
-              <Image
-                src={BRAND.emblem}
+              {/* eslint-disable-next-line @next/next/no-img-element -- dynamic logo from /api/logo */}
+              <img
+                src={logoUrl()}
                 alt=""
                 width={32}
                 height={32}
                 className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain"
               />
               <div className="flex flex-col">
-                <span className="leading-tight">{BRAND.name}</span>
+                <span className="leading-tight">{shopName}</span>
                 <span className="text-xs font-normal text-muted-foreground">{BRAND.subtitle}</span>
               </div>
             </SheetTitle>
@@ -147,16 +150,17 @@ export function AppSidebar() {
           )}
         >
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <Image
-              src={BRAND.emblem}
-              alt={BRAND.name}
+            {/* eslint-disable-next-line @next/next/no-img-element -- dynamic logo from /api/logo */}
+            <img
+              src={logoUrl()}
+              alt={shopName}
               width={36}
               height={36}
               className="h-9 w-9 shrink-0 rounded-lg bg-white object-contain shadow-xs"
             />
             {!isCollapsed && (
               <div className="flex flex-col overflow-hidden">
-                <span className="text-sm font-semibold leading-tight tracking-tight">{BRAND.name}</span>
+                <span className="text-sm font-semibold leading-tight tracking-tight">{shopName}</span>
                 <span className="truncate text-xs text-muted-foreground">{BRAND.subtitle}</span>
               </div>
             )}

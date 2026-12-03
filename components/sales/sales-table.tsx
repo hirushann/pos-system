@@ -225,7 +225,8 @@ export function SalesTable({
                           </Link>
                         </Button>
 
-                        {isOwner && (
+                        {/* Only voided sales can be deleted; a completed sale is voided first */}
+                        {isOwner && isVoided && (
                           <Button
                             type="button"
                             variant="outline"
@@ -296,7 +297,6 @@ export function SalesTable({
           }}
           saleId={saleToDelete.id}
           receiptNumber={saleToDelete.receiptNumber}
-          isVoided={saleToDelete.status === 'voided'}
         />
       )}
     </div>

@@ -51,6 +51,16 @@ export const auth = betterAuth({
     enabled: true,
     disableSignUp: true,
   },
+  // Shared counter PCs: a login left open ends after 8 idle hours (use keeps extending it)
+  session: {
+    expiresIn: 60 * 60 * 8,
+    updateAge: 60 * 15,
+  },
+  user: {
+    additionalFields: {
+      mustChangePassword: { type: 'boolean', required: false, defaultValue: false, input: false },
+    },
+  },
   plugins: [
     admin({
       defaultRole: 'cashier',

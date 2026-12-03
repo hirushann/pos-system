@@ -9,17 +9,28 @@ import { formatColomboDate, formatColomboTime } from '@/src/lib/dates';
 import type { SaleDetail } from '@/src/data/sales';
 import type { ShopProfile } from '@/src/data/shop';
 import { paginateItems } from '@/src/lib/invoice-pagination';
+import { logoUrl } from '@/src/lib/logo';
+import { headerLinesOf, type InvoiceTemplate, type PaperSize } from '@/src/lib/invoice-template';
 
 interface InvoiceViewProps {
   sale: SaleDetail;
   shop: ShopProfile;
+  template: InvoiceTemplate;
+  /** The chosen paper's form (never the thermal roll, which uses the receipt layout). */
+  form: NonNullable<PaperSize['form']>;
+  paperLabel: string;
   isReprint?: boolean;
+  /** Settings preview: no toolbar, no auto-print, no print rules. */
+  preview?: boolean;
+  /** Logo to show instead of the saved one (Settings preview of a picked file). */
+  logoSrc?: string;
 }
 
 /*
  * Invoice for an Epson LQ-310 (24-pin dot matrix) on 2-ply carbonless FAN-FOLD paper.
  *
- * Every form is EXACTLY 241.3mm x 139.7mm (9.5in x 5.5in): the print page is that size
+ * The paper size comes from the invoice template in Settings; the default and the notes
+ * below are for the fan-fold form. Every form is EXACTLY the paper size: the print page is that size
  * with zero page margin (so the browser adds no header/footer text and no scaling), and
  * each form is a fixed-size box with its own inner padding that keeps clear of the
  * tractor-hole strips. A form holds up to 7 items; with 8 or more items the invoice
@@ -31,10 +42,10 @@ interface InvoiceViewProps {
  *   - bold text and heavy rules so the carbon copy underneath stays readable
  *   - print ONCE: the impact of the pins writes the second ply
  */
-const FORM_WIDTH_MM = 241.3;
-const FORM_HEIGHT_MM = 139.7;
-
-const invoiceCss = `
+const invoiceCss = (
+  { widthMm: FORM_WIDTH_MM, heightMm: FORM_HEIGHT_MM, padding }: InvoiceViewProps['form'],
+  print: boolean,
+) => `
   .inv-screen {
     min-height: 100vh;
     background: #e5e5e5;
@@ -60,19 +71,24 @@ const invoiceCss = `
     font-size: 12px;
     color: #404040;
   }
+  .inv-screen.inv-preview {
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+  }
   .inv-forms {
     display: flex;
     flex-direction: column;
     gap: 16px;
   }
 
-  /* One form = one sheet of 9.5in x 5.5in paper */
+  /* One form = one sheet of paper */
   .inv-form {
     box-sizing: border-box;
     position: relative;
     width: ${FORM_WIDTH_MM}mm;
     height: ${FORM_HEIGHT_MM}mm;
-    padding: 5mm 14mm 6mm;
+    padding: ${padding};
     overflow: hidden;
     background: #fff;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
@@ -125,7 +141,10 @@ const invoiceCss = `
     display: block;
     height: 11mm;
     width: auto;
+    max-width: 40mm;
+    object-fit: contain;
     flex-shrink: 0;
+    filter: grayscale(1);
   }
   .inv-co h1 {
     margin: 0;
@@ -279,8 +298,8 @@ const invoiceCss = `
     font-size: 10.5pt;
   }
 
-  @media print {
-    /* The page IS the form: 241.3mm x 139.7mm, no margin, so no browser header/footer */
+  ${print ? `@media print {
+    /* The page IS the form: exact paper size, no margin, so no browser header/footer */
     @page {
       size: ${FORM_WIDTH_MM}mm ${FORM_HEIGHT_MM}mm;
       margin: 0;
@@ -316,19 +335,35 @@ const invoiceCss = `
       break-after: auto;
       page-break-after: auto;
     }
-  }
+  }` : ''}
 `;
 
-export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
+export function InvoiceView({
+  sale,
+  shop,
+  template,
+  form,
+  paperLabel,
+  isReprint,
+  preview,
+  logoSrc = logoUrl('invoice'),
+}: InvoiceViewProps) {
   const isVoided = sale.status === 'voided';
   const hasDiscount = Number(sale.discount) > 0;
+  const headerLines = headerLinesOf(template);
+  const isFanfold = template.paperSize === 'fanfold';
 
-  // The void banner takes about two item lines of space on every form
-  const forms = React.useMemo(() => paginateItems(sale.items, isVoided ? 2 : 0), [sale.items, isVoided]);
+  // The void banner takes about two item lines on every form, each extra header line about one
+  const reservedLines = (isVoided ? 2 : 0) + headerLines.length;
+  const forms = React.useMemo(
+    () => paginateItems(sale.items, reservedLines, form),
+    [sale.items, reservedLines, form],
+  );
   const formCount = forms.length;
 
   // Name the PDF / print job after the invoice number
   React.useEffect(() => {
+    if (preview) return;
     const previousTitle = document.title;
     document.title = `Invoice ${sale.receiptNumber}`;
 
@@ -347,7 +382,7 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
       clearTimeout(timer);
       document.title = previousTitle;
     };
-  }, [sale.receiptNumber]);
+  }, [sale.receiptNumber, preview]);
 
   // Item numbering carries on across forms
   const firstItemNumber = forms.map((_, index) =>
@@ -355,39 +390,48 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
   );
 
   return (
-    <div className="inv-screen">
-      <style>{invoiceCss}</style>
+    <div className={preview ? 'inv-screen inv-preview' : 'inv-screen'}>
+      <style>{invoiceCss(form, !preview)}</style>
 
-      <div className="inv-toolbar">
-        <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
-          <Link href="/checkout">
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to POS</span>
-          </Link>
-        </Button>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild variant="ghost" size="sm" className="gap-1.5 text-xs">
-            <Link href={`/sales/${sale.id}/text-invoice`} target="_blank">
-              <Type className="h-3.5 w-3.5" />
-              <span>Plain-text invoice</span>
-            </Link>
-          </Button>
-          <Button
-            onClick={() => window.print()}
-            size="sm"
-            className="gap-1.5 text-xs font-semibold shadow-xs"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>Print Invoice</span>
-          </Button>
-        </div>
-      </div>
-      <p className="inv-hint">
-        Paper: 9.5 &times; 5.5 in ({FORM_WIDTH_MM} &times; {FORM_HEIGHT_MM} mm) fan-fold &middot; In
-        the print dialog choose that paper size (on a Mac: Paper Size &rarr; Manage Custom Sizes if it
-        is missing), Scale 100%, printer quality highest (not Draft). No headers or footers will
-        print. Print once &mdash; the 2-ply paper makes the copy.
-      </p>
+      {!preview && (
+        <>
+          <div className="inv-toolbar">
+            <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+              <Link href="/checkout">
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back to POS</span>
+              </Link>
+            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* The plain-text (ESC/P) invoice is built for the fan-fold form only */}
+              {isFanfold && (
+                <Button asChild variant="ghost" size="sm" className="gap-1.5 text-xs">
+                  <Link href={`/sales/${sale.id}/text-invoice`} target="_blank">
+                    <Type className="h-3.5 w-3.5" />
+                    <span>Plain-text invoice</span>
+                  </Link>
+                </Button>
+              )}
+              <Button
+                onClick={() => window.print()}
+                size="sm"
+                className="gap-1.5 text-xs font-semibold shadow-xs"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print Invoice</span>
+              </Button>
+            </div>
+          </div>
+          <p className="inv-hint">
+            Paper: {paperLabel} ({form.widthMm} &times; {form.heightMm} mm) &middot; In the print dialog
+            choose that paper size
+            {isFanfold && <> (on a Mac: Paper Size &rarr; Manage Custom Sizes if it is missing)</>}, Scale
+            100%. No headers or footers will print.
+            {isFanfold && <> Printer quality highest (not Draft). Print once &mdash; the 2-ply paper makes the copy.</>}
+            {' '}Change the paper size in Settings &rarr; Invoice Template.
+          </p>
+        </>
+      )}
 
       <div className="inv-forms">
         {forms.map((formItems, formIndex) => {
@@ -403,8 +447,10 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
                 <header className="inv-head">
                   <div className="inv-brand">
                     {/* Plain <img> on purpose: it must be loaded before the page prints */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className="inv-logo" src="/logo-invoice.png" alt="" />
+                    {template.showLogo && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img className="inv-logo" src={logoSrc} alt="" />
+                    )}
                     <div className="inv-co">
                       <h1>{shop.shopName}</h1>
                       {(shop.address || shop.phone) && (
@@ -414,6 +460,9 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
                           {shop.phone ? `Tel: ${shop.phone}` : ''}
                         </p>
                       )}
+                      {headerLines.map((line, i) => (
+                        <p key={i}>{line}</p>
+                      ))}
                     </div>
                   </div>
                   <div className="inv-title">
@@ -429,22 +478,24 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
 
                 {/* Customer + invoice details */}
                 <section className="inv-meta">
-                  <div className="inv-meta-col">
-                    <div className="inv-row">
-                      <span className="inv-row-label">Customer</span>
-                      <span className="inv-row-value">{sale.customerName || 'Walk-in Customer'}</span>
+                  {template.showCustomer && (
+                    <div className="inv-meta-col">
+                      <div className="inv-row">
+                        <span className="inv-row-label">Customer</span>
+                        <span className="inv-row-value">{sale.customerName || 'Walk-in Customer'}</span>
+                      </div>
+                      <div className="inv-row">
+                        <span className="inv-row-label">Phone</span>
+                        <span className="inv-row-value">{sale.customerPhone || ''}</span>
+                      </div>
+                      <div className="inv-row">
+                        <span className="inv-row-label">Vehicle No</span>
+                        <span className="inv-row-value">
+                          {sale.vehicleNo ? sale.vehicleNo.toUpperCase() : ''}
+                        </span>
+                      </div>
                     </div>
-                    <div className="inv-row">
-                      <span className="inv-row-label">Phone</span>
-                      <span className="inv-row-value">{sale.customerPhone || ''}</span>
-                    </div>
-                    <div className="inv-row">
-                      <span className="inv-row-label">Vehicle No</span>
-                      <span className="inv-row-value">
-                        {sale.vehicleNo ? sale.vehicleNo.toUpperCase() : ''}
-                      </span>
-                    </div>
-                  </div>
+                  )}
 
                   <div className="inv-meta-col">
                     <div className="inv-row">
@@ -457,10 +508,12 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
                         {formatColomboDate(sale.createdAt)}, {formatColomboTime(sale.createdAt)}
                       </span>
                     </div>
-                    <div className="inv-row">
-                      <span className="inv-row-label">Cashier</span>
-                      <span className="inv-row-value">{sale.cashierName}</span>
-                    </div>
+                    {template.showCashier && (
+                      <div className="inv-row">
+                        <span className="inv-row-label">Cashier</span>
+                        <span className="inv-row-value">{sale.cashierName}</span>
+                      </div>
+                    )}
                   </div>
                 </section>
 
@@ -505,21 +558,25 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
                     {/* Payment + totals */}
                     <section className="inv-bottom">
                       <div className="inv-pay">
-                        <p>
-                          Payment: {sale.paymentMethod.toUpperCase()}
-                          {sale.paymentMethod === 'Cheque' && sale.chequeNumber && ` No. ${sale.chequeNumber}`}
-                          {sale.paymentMethod === 'Cheque' && sale.chequeBank && ` (${sale.chequeBank})`}
-                        </p>
-                        {sale.amountTendered !== null && (
-                          <p>
-                            Cash Given: Rs. {formatAmount(sale.amountTendered)}
-                            {sale.changeGiven !== null && (
-                              <>
-                                {'   '}
-                                Balance: Rs. {formatAmount(sale.changeGiven)}
-                              </>
+                        {template.showPayment && (
+                          <>
+                            <p>
+                              Payment: {sale.paymentMethod.toUpperCase()}
+                              {sale.paymentMethod === 'Cheque' && sale.chequeNumber && ` No. ${sale.chequeNumber}`}
+                              {sale.paymentMethod === 'Cheque' && sale.chequeBank && ` (${sale.chequeBank})`}
+                            </p>
+                            {sale.amountTendered !== null && (
+                              <p>
+                                Cash Given: Rs. {formatAmount(sale.amountTendered)}
+                                {sale.changeGiven !== null && (
+                                  <>
+                                    {'   '}
+                                    Balance: Rs. {formatAmount(sale.changeGiven)}
+                                  </>
+                                )}
+                              </p>
                             )}
-                          </p>
+                          </>
                         )}
                         {shop.receiptFooter && <p className="inv-footer">{shop.receiptFooter}</p>}
                       </div>
@@ -542,11 +599,12 @@ export function InvoiceView({ sale, shop, isReprint }: InvoiceViewProps) {
                       </div>
                     </section>
 
-                    {/* Signatures */}
-                    <section className="inv-sign">
-                      <div>Customer Signature</div>
-                      <div>Authorized Signature</div>
-                    </section>
+                    {template.showSignatures && (
+                      <section className="inv-sign">
+                        <div>Customer Signature</div>
+                        <div>Authorized Signature</div>
+                      </section>
+                    )}
                   </>
                 ) : (
                   <div className="inv-continued">(continued on next form)</div>

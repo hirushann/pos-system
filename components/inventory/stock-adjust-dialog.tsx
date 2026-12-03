@@ -50,9 +50,11 @@ export function StockAdjustDialog({
   onSuccess,
 }: StockAdjustDialogProps) {
   const router = useRouter();
+  // Never preselect a part the user didn't pick: a quantity typed straight away would hit the wrong one
   const [selectedProductId, setSelectedProductId] = React.useState<string>(
-    defaultProductId ? defaultProductId.toString() : (products[0]?.id?.toString() || ''),
+    defaultProductId ? defaultProductId.toString() : '',
   );
+  const [prevOpen, setPrevOpen] = React.useState(open);
   const [prevDefaultId, setPrevDefaultId] = React.useState<number | undefined>(defaultProductId);
   const [direction, setDirection] = React.useState<'add' | 'deduct'>('add');
   const [qtyString, setQtyString] = React.useState('1');
@@ -62,14 +64,14 @@ export function StockAdjustDialog({
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  if (prevDefaultId !== defaultProductId) {
+  // Each time it opens (or the target part changes): the part that was clicked, or none
+  if (prevOpen !== open || prevDefaultId !== defaultProductId) {
+    setPrevOpen(open);
     setPrevDefaultId(defaultProductId);
-    if (defaultProductId) {
-      setSelectedProductId(defaultProductId.toString());
-    } else if (products.length > 0 && !selectedProductId) {
-      setSelectedProductId(products[0].id.toString());
+    if (open) {
+      setSelectedProductId(defaultProductId ? defaultProductId.toString() : '');
+      setError(null);
     }
-    setError(null);
   }
 
   const handleOpenChange = (isOpen: boolean) => {
@@ -329,7 +331,7 @@ export function StockAdjustDialog({
             </Button>
             <Button
               type="submit"
-              disabled={isSubmitting || isInvalidNegative || numQty <= 0}
+              disabled={isSubmitting || !selectedProduct || isInvalidNegative || numQty <= 0}
             >
               {isSubmitting ? (
                 <>

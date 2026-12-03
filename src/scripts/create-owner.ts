@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { eq } from 'drizzle-orm';
 import { auth } from '../lib/auth';
 import { db, closeDb } from '../db';
-import { user, account } from '../db/auth-schema';
+import { user, account, session } from '../db/auth-schema';
 
 function parseArgs(args: string[]): { email?: string; name?: string } {
   const result: { email?: string; name?: string } = {};
@@ -70,9 +70,13 @@ async function main() {
           banned: false,
           banReason: null,
           banExpires: null,
+          mustChangePassword: true,
           updatedAt: new Date(),
         })
         .where(eq(user.id, existingUser.id));
+
+      // A reset signs the owner out everywhere
+      await db.delete(session).where(eq(session.userId, existingUser.id));
 
       console.log('\n========================================');
       console.log('✓ Owner account updated with new password!');
@@ -84,7 +88,8 @@ async function main() {
       console.log('----------------------------------------');
       console.log(`Password: ${password}`);
       console.log('----------------------------------------');
-      console.log('Important: Copy this password now. It will not be shown again.\n');
+      console.log('Important: Copy this password now. It will not be shown again.');
+      console.log('The owner will be asked to choose a new password at first sign-in.\n');
       return;
     }
 
@@ -96,6 +101,7 @@ async function main() {
         role: 'owner',
       },
     });
+    await db.update(user).set({ mustChangePassword: true }).where(eq(user.id, result.user.id));
 
     console.log('\n========================================');
     console.log('✓ Owner account successfully created!');
@@ -107,7 +113,8 @@ async function main() {
     console.log('----------------------------------------');
     console.log(`Password: ${password}`);
     console.log('----------------------------------------');
-    console.log('Important: Copy this password now. It will not be shown again.\n');
+    console.log('Important: Copy this password now. It will not be shown again.');
+    console.log('The owner will be asked to choose a new password at first sign-in.\n');
   } catch (error: unknown) {
     console.error('Failed to create owner account:', error);
     process.exit(1);

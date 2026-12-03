@@ -7,7 +7,7 @@ import { ProductSuppliersCard } from '@/components/products/product-suppliers-ca
 import { getProductSupplierHistory } from '@/src/data/suppliers';
 
 export const metadata: Metadata = {
-  title: 'Product Details | Jayaweera Logistic & Motors',
+  title: 'Product Details',
   description: 'View spare part details, barcode specifications, and vehicle fitments.',
 };
 

@@ -22,7 +22,7 @@ import { ReturnsList } from '@/components/suppliers/returns-list';
 import { SupplierProductsTable } from '@/components/suppliers/supplier-products-table';
 import Decimal from 'decimal.js';
 
-export const metadata: Metadata = { title: 'Supplier | Jayaweera Logistic & Motors' };
+export const metadata: Metadata = { title: 'Supplier' };
 
 export default async function SupplierPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: rawId } = await params;

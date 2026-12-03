@@ -27,10 +27,10 @@ export async function getSessionContext(): Promise<AuthContext | null> {
 }
 
 /**
- * Enforces that a user is logged in and not banned.
- * Rejects missing sessions and banned users by redirecting to /login.
+ * Logged in and not banned, without the password-change check.
+ * Only for the change-password page and action themselves.
  */
-export async function requireUser(): Promise<AuthContext> {
+export async function requireSession(): Promise<AuthContext> {
   const ctx = await getSessionContext();
 
   if (!ctx) {
@@ -39,6 +39,21 @@ export async function requireUser(): Promise<AuthContext> {
 
   if (ctx.user.banned) {
     redirect('/login?error=banned');
+  }
+
+  return ctx;
+}
+
+/**
+ * Enforces that a user is logged in and not banned.
+ * Rejects missing sessions and banned users by redirecting to /login, and sends anyone
+ * still on a password the owner gave them to /change-password first.
+ */
+export async function requireUser(): Promise<AuthContext> {
+  const ctx = await requireSession();
+
+  if (ctx.user.mustChangePassword) {
+    redirect('/change-password');
   }
 
   return ctx;

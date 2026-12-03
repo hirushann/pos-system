@@ -19,7 +19,7 @@ import { ReturnsList } from '@/components/suppliers/returns-list';
 import { RefundsList } from '@/components/suppliers/refunds-list';
 import { CreditPanel } from '@/components/suppliers/credit-panel';
 
-export const metadata: Metadata = { title: 'Supplier Invoice | Jayaweera Logistic & Motors' };
+export const metadata: Metadata = { title: 'Supplier Invoice' };
 
 export default async function SupplierInvoicePage({ params }: { params: Promise<{ invoiceId: string }> }) {
   const { invoiceId } = await params;

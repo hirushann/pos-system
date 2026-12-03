@@ -47,3 +47,5 @@ next-env.d.ts
 # maintenance mode switch (npm run down / up)
 .maintenance
 .suspended
+
+/owner.txt

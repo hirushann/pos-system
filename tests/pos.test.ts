@@ -647,7 +647,15 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
     const stockOf = async (productId: number) =>
       (await db.select().from(products).where(eq(products.id, productId)))[0].stockQty;
 
-    it('deleting a completed sale puts the items back into stock and removes the sale and its history', async () => {
+    // Only voided sales can be deleted, so most tests void first (which returns the stock)
+    async function makeVoidedSale(productId: number, quantity: number) {
+      const sale = await makeSale(productId, quantity);
+      const voided = await executeVoidSale({ saleId: sale.saleId, reason: 'Entered by mistake' }, TEST_OWNER);
+      expect(voided.success).toBe(true);
+      return sale;
+    }
+
+    it('refuses to delete a completed sale: it must be voided first, and nothing changes', async () => {
       const sale = await makeSale(seed.product1Id, 3);
       expect(await stockOf(seed.product1Id)).toBe(7);
 
@@ -655,20 +663,16 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
         { saleId: sale.saleId, confirmReceipt: sale.receiptNumber },
         TEST_OWNER,
       );
-      expect(res.success).toBe(true);
-      expect(res.data).toMatchObject({ saleId: sale.saleId, receiptNumber: sale.receiptNumber, stockRestored: true });
+      expect(res.success).toBe(false);
+      expect(res.error).toContain('Only voided sales can be deleted');
 
-      expect(await stockOf(seed.product1Id)).toBe(10); // 7 + 3 back
-
-      expect(await db.select().from(sales).where(eq(sales.id, sale.saleId))).toHaveLength(0);
-      expect(await db.select().from(saleItems).where(eq(saleItems.saleId, sale.saleId))).toHaveLength(0);
-      expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, sale.saleId))).toHaveLength(0);
+      expect(await stockOf(seed.product1Id)).toBe(7);
+      expect(await db.select().from(sales).where(eq(sales.id, sale.saleId))).toHaveLength(1);
+      expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, sale.saleId))).toHaveLength(1);
     });
 
     it('deleting a voided sale leaves stock alone (the void already returned it) and removes all its lines', async () => {
-      const sale = await makeSale(seed.product1Id, 4);
-      const voided = await executeVoidSale({ saleId: sale.saleId, reason: 'Customer cancelled' }, TEST_OWNER);
-      expect(voided.success).toBe(true);
+      const sale = await makeVoidedSale(seed.product1Id, 4);
       expect(await stockOf(seed.product1Id)).toBe(10);
 
       const res = await executeDeleteSale(
@@ -676,18 +680,19 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
         TEST_OWNER,
       );
       expect(res.success).toBe(true);
-      expect(res.data?.stockRestored).toBe(false);
+      expect(res.data).toMatchObject({ saleId: sale.saleId, receiptNumber: sale.receiptNumber });
 
       expect(await stockOf(seed.product1Id)).toBe(10); // not 14
       expect(await db.select().from(sales).where(eq(sales.id, sale.saleId))).toHaveLength(0);
+      expect(await db.select().from(saleItems).where(eq(saleItems.saleId, sale.saleId))).toHaveLength(0);
       // both the 'sale' and the 'void' movement are gone
       expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, sale.saleId))).toHaveLength(0);
     });
 
     it('only deletes the chosen sale and keeps other history', async () => {
-      const first = await makeSale(seed.product1Id, 2);
+      const first = await makeVoidedSale(seed.product1Id, 2);
       const second = await makeSale(seed.product1Id, 1);
-      expect(await stockOf(seed.product1Id)).toBe(7);
+      expect(await stockOf(seed.product1Id)).toBe(9);
 
       const res = await executeDeleteSale(
         { saleId: first.saleId, confirmReceipt: first.receiptNumber },
@@ -695,14 +700,14 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       );
       expect(res.success).toBe(true);
 
-      expect(await stockOf(seed.product1Id)).toBe(9); // only the 2 from the first sale came back
+      expect(await stockOf(seed.product1Id)).toBe(9);
       expect(await db.select().from(sales).where(eq(sales.id, second.saleId))).toHaveLength(1);
       expect(await db.select().from(saleItems).where(eq(saleItems.saleId, second.saleId))).toHaveLength(1);
       expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, second.saleId))).toHaveLength(1);
     });
 
     it('refuses when the typed receipt number does not match, and changes nothing', async () => {
-      const sale = await makeSale(seed.product1Id, 2);
+      const sale = await makeVoidedSale(seed.product1Id, 2);
 
       const res = await executeDeleteSale(
         { saleId: sale.saleId, confirmReceipt: 'INV-0000-999999' },
@@ -711,13 +716,13 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect(res.success).toBe(false);
       expect(res.error).toContain('does not match');
 
-      expect(await stockOf(seed.product1Id)).toBe(8);
+      expect(await stockOf(seed.product1Id)).toBe(10);
       expect(await db.select().from(sales).where(eq(sales.id, sale.saleId))).toHaveLength(1);
-      expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, sale.saleId))).toHaveLength(1);
+      expect(await db.select().from(stockMovements).where(eq(stockMovements.saleId, sale.saleId))).toHaveLength(2);
     });
 
     it('accepts the receipt number typed in lower case or with spaces around it', async () => {
-      const sale = await makeSale(seed.product1Id, 1);
+      const sale = await makeVoidedSale(seed.product1Id, 1);
       const res = await executeDeleteSale(
         { saleId: sale.saleId, confirmReceipt: `  ${sale.receiptNumber.toLowerCase()} ` },
         TEST_OWNER,
@@ -726,7 +731,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
     });
 
     it('does not let a cashier delete a sale', async () => {
-      const sale = await makeSale(seed.product1Id, 2);
+      const sale = await makeVoidedSale(seed.product1Id, 2);
 
       const res = await executeDeleteSale(
         { saleId: sale.saleId, confirmReceipt: sale.receiptNumber },
@@ -735,7 +740,6 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect(res.success).toBe(false);
       expect(res.error).toContain('Forbidden');
 
-      expect(await stockOf(seed.product1Id)).toBe(8);
       expect(await db.select().from(sales).where(eq(sales.id, sale.saleId))).toHaveLength(1);
     });
 
@@ -748,8 +752,8 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect(bad.success).toBe(false);
     });
 
-    it('cannot delete the same sale twice or restore stock twice', async () => {
-      const sale = await makeSale(seed.product1Id, 5);
+    it('cannot delete the same sale twice', async () => {
+      const sale = await makeVoidedSale(seed.product1Id, 5);
       const input = { saleId: sale.saleId, confirmReceipt: sale.receiptNumber };
 
       const [a, b] = await Promise.all([
@@ -757,17 +761,17 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
         executeDeleteSale(input, TEST_OWNER),
       ]);
       expect([a.success, b.success].filter(Boolean)).toHaveLength(1); // exactly one wins
-      expect(await stockOf(seed.product1Id)).toBe(10); // restored once, not twice
+      expect(await stockOf(seed.product1Id)).toBe(10);
     });
 
     it('keeps stock movements that are not tied to the deleted sale', async () => {
-      const sale = await makeSale(seed.product1Id, 1);
-      // A delivery received after the sale: stock +5 with its own history line (not tied to any sale)
+      const sale = await makeVoidedSale(seed.product1Id, 1);
+      // A delivery received later: stock +5 with its own history line (not tied to any sale)
       await db.update(products).set({ stockQty: sql`${products.stockQty} + 5` }).where(eq(products.id, seed.product1Id));
       await db.insert(stockMovements).values({
         productId: seed.product1Id,
         changeQty: 5,
-        qtyAfter: 14,
+        qtyAfter: 15,
         reason: 'received',
         note: 'New delivery',
         createdBy: TEST_OWNER.id,
@@ -781,9 +785,58 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect(res.success).toBe(true);
 
       const after = await db.select().from(stockMovements).where(eq(stockMovements.productId, seed.product1Id));
-      expect(after).toHaveLength(before - 1); // only the sale's own movement went
+      expect(after).toHaveLength(before - 2); // only the sale's own 'sale' + 'void' lines went
       expect(after.some((m) => m.reason === 'received')).toBe(true);
-      expect(await stockOf(seed.product1Id)).toBe(15); // 10 - 1 + 5 + 1 back
+      expect(await stockOf(seed.product1Id)).toBe(15); // 10 - 1 + 1 (void) + 5
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Selling the same cart twice (lost answer, double click, retry)
+  // ---------------------------------------------------------------------------
+  describe('retrying a sale with the same cart id', () => {
+    const cart = (clientSaleId: string) => ({
+      items: [{ productId: seed.product1Id, quantity: 2 }],
+      paymentMethod: 'cash' as const,
+      amountTendered: '10000.00',
+      discountType: 'none' as const,
+      discountValue: '0',
+      clientSaleId,
+    });
+    const stockOf = async (productId: number) =>
+      (await db.select().from(products).where(eq(products.id, productId)))[0].stockQty;
+
+    it('records the sale once and answers the retry with the same receipt', async () => {
+      const id = crypto.randomUUID();
+      const first = await executeCompleteSale(cart(id), TEST_CASHIER);
+      const retry = await executeCompleteSale(cart(id), TEST_CASHIER);
+
+      expect(first.success && retry.success).toBe(true);
+      expect(retry.data?.saleId).toBe(first.data?.saleId);
+      expect(retry.data?.receiptNumber).toBe(first.data?.receiptNumber);
+      expect(retry.data?.alreadyRecorded).toBe(true);
+      expect(first.data?.alreadyRecorded).toBeUndefined();
+      expect(await stockOf(seed.product1Id)).toBe(8); // taken off once, not twice
+      expect(await db.select().from(sales)).toHaveLength(1);
+    });
+
+    it('sells once even when both copies arrive at the same time', async () => {
+      const id = crypto.randomUUID();
+      const [a, b] = await Promise.all([
+        executeCompleteSale(cart(id), TEST_CASHIER),
+        executeCompleteSale(cart(id), TEST_CASHIER),
+      ]);
+      expect(a.success && b.success).toBe(true);
+      expect(a.data?.saleId).toBe(b.data?.saleId);
+      expect(await stockOf(seed.product1Id)).toBe(8);
+      expect(await db.select().from(sales)).toHaveLength(1);
+    });
+
+    it('treats different cart ids as different sales', async () => {
+      await executeCompleteSale(cart(crypto.randomUUID()), TEST_CASHIER);
+      await executeCompleteSale(cart(crypto.randomUUID()), TEST_CASHIER);
+      expect(await stockOf(seed.product1Id)).toBe(6);
+      expect(await db.select().from(sales)).toHaveLength(2);
     });
   });
 

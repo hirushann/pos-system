@@ -1,6 +1,14 @@
 'use server';
 
 import { DEFAULT_SHOP } from '@/src/lib/shop-defaults';
+import { detectLogoType } from '@/src/lib/logo';
+import {
+  DEFAULT_INVOICE_TEMPLATE,
+  invoiceTemplateSchema,
+  parseInvoiceTemplate,
+  type InvoiceTemplate,
+} from '@/src/lib/invoice-template';
+import { labelSizeSchema, type LabelSize } from '@/src/lib/label-size';
 import { db } from '@/src/db';
 import { settings } from '@/src/db/schema';
 import { requireOwner } from '@/src/lib/auth-guards';
@@ -44,6 +52,8 @@ const updateSettingsSchema = z.object({
       const num = parseFloat(val);
       return !isNaN(num) && num >= 0 && num <= 100;
     }, 'Cashier maximum discount percentage must be between 0% and 100%'),
+  // Optional so older callers that only save the shop details keep working
+  invoiceTemplate: invoiceTemplateSchema.optional(),
 });
 
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
@@ -54,59 +64,50 @@ export interface SettingsData {
   phone: string | null;
   receiptFooter: string | null;
   cashierMaxDiscountPct: string;
+  invoiceTemplate: InvoiceTemplate;
+}
+
+const settingsColumns = {
+  shopName: settings.shopName,
+  address: settings.address,
+  phone: settings.phone,
+  receiptFooter: settings.receiptFooter,
+  cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
+  invoiceTemplate: settings.invoiceTemplate,
+};
+
+async function readSettingsRow(): Promise<SettingsData | null> {
+  const [row] = await db.select(settingsColumns).from(settings).where(eq(settings.id, 1));
+  return row ? { ...row, invoiceTemplate: parseInvoiceTemplate(row.invoiceTemplate) } : null;
 }
 
 export async function getSettingsData(): Promise<SettingsData> {
   await requireOwner();
 
-  const [row] = await db
-    .select({
-      shopName: settings.shopName,
-      address: settings.address,
-      phone: settings.phone,
-      receiptFooter: settings.receiptFooter,
-      cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
-    })
-    .from(settings)
-    .where(eq(settings.id, 1));
+  const row = await readSettingsRow();
+  if (row) return row;
 
-  if (!row) {
-    // Ensure default settings row exists
-    await db
-      .insert(settings)
-      .values({
-        id: 1,
-        shopName: DEFAULT_SHOP.shopName,
-        address: DEFAULT_SHOP.address,
-        phone: DEFAULT_SHOP.phone,
-        receiptFooter: DEFAULT_SHOP.receiptFooter,
-        cashierMaxDiscountPct: DEFAULT_SHOP.cashierMaxDiscountPct,
-      })
-      .onDuplicateKeyUpdate({ set: { id: sql`${settings.id}` } }); // no-op if another request inserted first
-
-    const [created] = await db
-      .select({
-        shopName: settings.shopName,
-        address: settings.address,
-        phone: settings.phone,
-        receiptFooter: settings.receiptFooter,
-        cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
-      })
-      .from(settings)
-      .where(eq(settings.id, 1));
-
-    if (created) {
-      return created;
-    }
-  }
-
-  return (
-    row ?? {
+  // Ensure default settings row exists
+  await db
+    .insert(settings)
+    .values({
+      id: 1,
       shopName: DEFAULT_SHOP.shopName,
       address: DEFAULT_SHOP.address,
       phone: DEFAULT_SHOP.phone,
       receiptFooter: DEFAULT_SHOP.receiptFooter,
       cashierMaxDiscountPct: DEFAULT_SHOP.cashierMaxDiscountPct,
+    })
+    .onDuplicateKeyUpdate({ set: { id: sql`${settings.id}` } }); // no-op if another request inserted first
+
+  return (
+    (await readSettingsRow()) ?? {
+      shopName: DEFAULT_SHOP.shopName,
+      address: DEFAULT_SHOP.address,
+      phone: DEFAULT_SHOP.phone,
+      receiptFooter: DEFAULT_SHOP.receiptFooter,
+      cashierMaxDiscountPct: DEFAULT_SHOP.cashierMaxDiscountPct,
+      invoiceTemplate: DEFAULT_INVOICE_TEMPLATE,
     }
   );
 }
@@ -135,6 +136,8 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
   }
 
   const data = parsed.data;
+  // Leave the stored template alone when the caller didn't send one
+  const template = data.invoiceTemplate ? { invoiceTemplate: data.invoiceTemplate } : {};
 
   try {
     await db
@@ -146,6 +149,7 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
         phone: data.phone || null,
         receiptFooter: data.receiptFooter || null,
         cashierMaxDiscountPct: parseFloat(data.cashierMaxDiscountPct).toFixed(2),
+        ...template,
       })
       .onDuplicateKeyUpdate({
         set: {
@@ -154,23 +158,13 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
           phone: data.phone || null,
           receiptFooter: data.receiptFooter || null,
           cashierMaxDiscountPct: parseFloat(data.cashierMaxDiscountPct).toFixed(2),
+          ...template,
         },
-      })
+      });
 
-    const [updated] = await db
-      .select({
-        shopName: settings.shopName,
-        address: settings.address,
-        phone: settings.phone,
-        receiptFooter: settings.receiptFooter,
-        cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
-      })
-      .from(settings)
-      .where(eq(settings.id, 1));
+    const updated = (await readSettingsRow()) ?? undefined;
 
-    revalidatePath('/settings');
-    revalidatePath('/checkout');
-    revalidatePath('/sales');
+    revalidatePath('/', 'layout'); // shop name is in every page's sidebar, header and title
 
     return {
       success: true,
@@ -182,5 +176,73 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
       success: false,
       error: mapDatabaseError(err, 'Failed to update store settings.'),
     };
+  }
+}
+
+const MAX_LOGO_BYTES = 1024 * 1024;
+
+type SimpleResult = { success: boolean; error?: string; message?: string };
+
+function revalidateLogo() {
+  // The logo is in the sidebar and header of every page
+  revalidatePath('/', 'layout');
+}
+
+export async function uploadLogo(formData: FormData): Promise<SimpleResult> {
+  await requireOwner();
+
+  const file = formData.get('logo');
+  if (!(file instanceof File) || file.size === 0) {
+    return { success: false, error: 'Choose an image file to upload.' };
+  }
+  if (file.size > MAX_LOGO_BYTES) {
+    return { success: false, error: 'The logo must be 1 MB or smaller.' };
+  }
+
+  const bytes = Buffer.from(await file.arrayBuffer());
+  // PNG/JPEG only: the PDF report can't embed other formats, and SVG could carry scripts
+  const type = detectLogoType(bytes);
+  if (!type) {
+    return { success: false, error: 'The logo must be a PNG or JPEG image.' };
+  }
+
+  try {
+    await getSettingsData(); // makes sure the settings row exists
+    await db.update(settings).set({ logo: bytes, logoType: type }).where(eq(settings.id, 1));
+    revalidateLogo();
+    return { success: true, message: 'Company logo updated.' };
+  } catch (err: unknown) {
+    return { success: false, error: mapDatabaseError(err, 'Failed to save the logo.') };
+  }
+}
+
+export async function removeLogo(): Promise<SimpleResult> {
+  await requireOwner();
+
+  try {
+    await db.update(settings).set({ logo: null, logoType: null }).where(eq(settings.id, 1));
+    revalidateLogo();
+    return { success: true, message: 'Logo removed. The default logo is shown again.' };
+  } catch (err: unknown) {
+    return { success: false, error: mapDatabaseError(err, 'Failed to remove the logo.') };
+  }
+}
+
+/** Saves the roll barcode-label size used by the Labels page. */
+export async function saveLabelSize(input: LabelSize): Promise<SimpleResult> {
+  await requireOwner();
+
+  const parsed = labelSizeSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message || 'Invalid label size' };
+  }
+
+  try {
+    await getSettingsData(); // makes sure the settings row exists
+    await db.update(settings).set({ labelSize: parsed.data }).where(eq(settings.id, 1));
+    revalidatePath('/labels');
+    return { success: true, message: 'Label size saved.' };
+  } catch (err: unknown) {
+    return { success: false, error: mapDatabaseError(err, 'Failed to save the label size.') };
   }
 }

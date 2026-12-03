@@ -46,10 +46,11 @@ export async function GET(request: NextRequest) {
     const headers = [
       'Date (Asia/Colombo)',
       'Sales Count',
-      'Revenue (LKR)',
+      'Net Revenue (LKR)',
       'Discount (LKR)',
+      'Refunds (LKR)',
       'Gross Profit (LKR)',
-      'Cash Tendered (LKR)',
+      'Cash Sales (LKR)',
       'Card Payments (LKR)',
       'Cheque Payments (LKR)',
     ];
@@ -58,6 +59,7 @@ export async function GET(request: NextRequest) {
     let totalCount = 0;
     let totalRevenue = new Decimal(0);
     let totalDiscount = new Decimal(0);
+    let totalRefunds = new Decimal(0);
     let totalProfit = new Decimal(0);
     let totalCash = new Decimal(0);
     let totalCard = new Decimal(0);
@@ -70,6 +72,7 @@ export async function GET(request: NextRequest) {
           r.salesCount,
           r.revenue,
           r.discount,
+          r.refunds,
           r.profit,
           r.cash,
           r.card,
@@ -80,6 +83,7 @@ export async function GET(request: NextRequest) {
       totalCount += r.salesCount;
       totalRevenue = totalRevenue.plus(new Decimal(r.revenue || 0));
       totalDiscount = totalDiscount.plus(new Decimal(r.discount || 0));
+      totalRefunds = totalRefunds.plus(new Decimal(r.refunds || 0));
       totalProfit = totalProfit.plus(new Decimal(r.profit || 0));
       totalCash = totalCash.plus(new Decimal(r.cash || 0));
       totalCard = totalCard.plus(new Decimal(r.card || 0));
@@ -93,6 +97,7 @@ export async function GET(request: NextRequest) {
         totalCount,
         totalRevenue.toFixed(2),
         totalDiscount.toFixed(2),
+        totalRefunds.toFixed(2),
         totalProfit.toFixed(2),
         totalCash.toFixed(2),
         totalCard.toFixed(2),

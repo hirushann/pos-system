@@ -6,9 +6,10 @@ import {
   getProductsForPicker,
 } from '@/src/data/inventory';
 import { InventoryView } from '@/components/inventory/inventory-view';
+import { getShopProfile } from '@/src/data/shop';
 
 export const metadata: Metadata = {
-  title: 'Inventory & Stock Tracking | Jayaweera Logistic & Motors',
+  title: 'Inventory & Stock Tracking',
 };
 
 interface InventoryPageProps {
@@ -24,9 +25,10 @@ export default async function InventoryPage({ searchParams }: InventoryPageProps
   const params = await searchParams;
   const productId = params.productId ? parseInt(params.productId, 10) : undefined;
 
-  const [rawLowStock, productsForPicker] = await Promise.all([
+  const [rawLowStock, productsForPicker, shop] = await Promise.all([
     getLowStockProducts(),
     getProductsForPicker(),
+    getShopProfile(),
   ]);
   // Supplier details are for the owner only
   const lowStockItems = isOwner ? rawLowStock : rawLowStock.map((i) => ({ ...i, supplierId: null, supplierName: null }));
@@ -38,6 +40,7 @@ export default async function InventoryPage({ searchParams }: InventoryPageProps
   return (
     <InventoryView
       isOwner={isOwner}
+      shopName={shop.shopName}
       lowStockItems={lowStockItems}
       productsForPicker={productsForPicker}
       selectedProductId={productId}

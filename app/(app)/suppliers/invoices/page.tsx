@@ -5,7 +5,7 @@ import { SuppliersNav } from '@/components/suppliers/suppliers-nav';
 import { InvoicesToolbar } from '@/components/suppliers/invoices-toolbar';
 import { InvoicesTable } from '@/components/suppliers/invoices-table';
 
-export const metadata: Metadata = { title: 'Supplier Invoices | Jayaweera Logistic & Motors' };
+export const metadata: Metadata = { title: 'Supplier Invoices' };
 
 const STATUSES: InvoiceStatusFilter[] = ['all', 'open', 'unpaid', 'partial', 'paid', 'overdue'];
 

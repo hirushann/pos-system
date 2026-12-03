@@ -19,6 +19,8 @@ export const user = mysqlTable(
     banned: boolean('banned').default(false),
     banReason: text('ban_reason'),
     banExpires: ts('ban_expires'),
+    // Set when the owner (or create-owner) gives someone a password: they must choose their own
+    mustChangePassword: boolean('must_change_password').default(false).notNull(),
   },
   (table) => [
     check('user_role_check', sql`${table.role} IN ('owner', 'cashier')`),

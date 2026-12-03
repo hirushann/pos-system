@@ -6,6 +6,14 @@ import { headers } from 'next/headers';
 import { auth } from '@/src/lib/auth';
 import { requireOwner } from '@/src/lib/auth-guards';
 import { getDbErrorKind, mapDatabaseError } from '@/src/lib/db-errors';
+import { eq } from 'drizzle-orm';
+import { db } from '@/src/db';
+import { user } from '@/src/db/auth-schema';
+
+/** The person must pick their own password at next login (the owner knows this one). */
+async function requirePasswordChange(userId: string) {
+  await db.update(user).set({ mustChangePassword: true }).where(eq(user.id, userId));
+}
 
 const createCashierSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters'),
@@ -51,6 +59,7 @@ export async function createCashierAction(formData: {
         role: 'cashier',
       },
     });
+    await requirePasswordChange(res.user.id);
 
     revalidatePath('/users');
     return {
@@ -150,6 +159,9 @@ export async function resetPasswordAction(params: {
         newPassword,
       },
     });
+    await requirePasswordChange(userId);
+    // Sign them out everywhere, so an old login can't keep going on the previous password
+    await auth.api.revokeUserSessions({ headers: reqHeaders, body: { userId } });
 
     revalidatePath('/users');
     return { success: true };

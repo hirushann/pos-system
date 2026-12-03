@@ -11,7 +11,7 @@ import { getAllSupplierOptions } from '@/src/data/suppliers';
 import { ProductsView } from '@/components/products/products-view';
 
 export const metadata: Metadata = {
-  title: 'Spare Parts Catalog | Jayaweera Logistic & Motors',
+  title: 'Spare Parts Catalog',
 };
 
 interface ProductsPageProps {

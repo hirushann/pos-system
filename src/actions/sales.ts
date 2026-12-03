@@ -1,6 +1,7 @@
 'use server';
 
 import * as ops from '@/src/lib/sales-ops';
+import * as returnOps from '@/src/lib/returns-ops';
 
 // Only these functions are public server actions. The logic lives in src/lib/sales-ops.ts.
 
@@ -33,3 +34,10 @@ export async function setSaleChequeStatus(...args: Parameters<typeof ops.setSale
 }
 
 export type { SearchPartsInput, CompleteSaleInput, ServerActionResult, CompleteSaleResultData, ReceiptData, VoidSaleInput, DeleteSaleInput, DeleteSaleResultData, BarcodeLookupResult } from '@/src/lib/sales-ops';
+
+
+export async function createReturn(...args: Parameters<typeof returnOps.createReturn>): ReturnType<typeof returnOps.createReturn> {
+  return returnOps.createReturn(...args);
+}
+
+export type { CreateReturnInput, CreateReturnResult, SaleReturnRecord } from '@/src/lib/returns-ops';

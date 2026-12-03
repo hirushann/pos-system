@@ -7,6 +7,16 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { saveLabelSize } from '@/src/actions/settings';
+import {
+  LABEL_LIMITS,
+  LABEL_PRESETS,
+  formatLabelSize,
+  labelSizeSchema,
+  sameLabelSize,
+  type LabelSize,
+} from '@/src/lib/label-size';
 import {
   Table,
   TableHeader,
@@ -28,6 +38,7 @@ import {
   Info,
   Loader2,
   Sparkles,
+  Save,
 } from 'lucide-react';
 
 export interface QueueItem {
@@ -37,11 +48,14 @@ export interface QueueItem {
 
 interface LabelsPrintViewProps {
   shopName: string;
+  /** Roll label size saved in Settings. */
+  savedLabelSize: LabelSize;
   initialQueueItem?: QueueItem | null;
 }
 
 export function LabelsPrintView({
   shopName,
+  savedLabelSize,
   initialQueueItem,
 }: LabelsPrintViewProps) {
   const [queue, setQueue] = React.useState<QueueItem[]>(
@@ -50,6 +64,48 @@ export function LabelsPrintView({
   const [layout, setLayout] = React.useState<'thermal' | 'a4'>('thermal');
   const [showPrice, setShowPrice] = React.useState<boolean>(true);
   const [showSupplier, setShowSupplier] = React.useState<boolean>(true);
+
+  // Roll label size: typed values stay as text; labels use the last valid size
+  const [savedSize, setSavedSize] = React.useState<LabelSize>(savedLabelSize);
+  const [widthText, setWidthText] = React.useState(String(savedLabelSize.widthMm));
+  const [heightText, setHeightText] = React.useState(String(savedLabelSize.heightMm));
+  const [labelSize, setLabelSize] = React.useState<LabelSize>(savedLabelSize);
+  const [sizeError, setSizeError] = React.useState<string | null>(null);
+  const [isSavingSize, setIsSavingSize] = React.useState(false);
+
+  const applySize = (w: string, h: string) => {
+    setWidthText(w);
+    setHeightText(h);
+    const parsed = labelSizeSchema.safeParse({ widthMm: Number(w), heightMm: Number(h) });
+    if (w.trim() === '' || h.trim() === '' || !parsed.success) {
+      setSizeError(parsed.success ? 'Enter both width and height' : parsed.error.issues[0]?.message ?? 'Invalid size');
+      return;
+    }
+    setSizeError(null);
+    setLabelSize(parsed.data);
+  };
+
+  const handleSaveSize = async () => {
+    setIsSavingSize(true);
+    try {
+      const res = await saveLabelSize(labelSize);
+      if (!res.success) {
+        toast.error(res.error || 'Failed to save the label size');
+        return;
+      }
+      setSavedSize(labelSize);
+      toast.success(`Default label size set to ${formatLabelSize(labelSize)}`);
+    } catch {
+      toast.error('Failed to save the label size');
+    } finally {
+      setIsSavingSize(false);
+    }
+  };
+
+  const presetValue = LABEL_PRESETS.some((p) => sameLabelSize(p, labelSize))
+    ? `${labelSize.widthMm}x${labelSize.heightMm}`
+    : 'custom';
+  const sizeBlocksPrint = layout === 'thermal' && sizeError !== null;
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [isSearching, setIsSearching] = React.useState<boolean>(false);
   const [searchResults, setSearchResults] = React.useState<
@@ -163,10 +219,18 @@ export function LabelsPrintView({
   };
 
   const handlePrintOne = (product: LabelProductData) => {
+    if (sizeBlocksPrint) {
+      toast.error(sizeError);
+      return;
+    }
     setSingleLabel(product);
   };
 
   const handlePrint = () => {
+    if (sizeBlocksPrint) {
+      toast.error(sizeError);
+      return;
+    }
     if (flattenedLabels.length === 0) {
       toast.error('Add at least one product to the label queue first.');
       return;
@@ -187,7 +251,7 @@ export function LabelsPrintView({
 
         @media print {
           @page {
-            size: ${layout === 'thermal' ? '50mm 25mm' : '210mm 297mm'};
+            size: ${layout === 'thermal' ? `${labelSize.widthMm}mm ${labelSize.heightMm}mm` : '210mm 297mm'};
             margin: ${layout === 'thermal' ? '0' : '10.7mm 9.75mm'};
           }
           html,
@@ -241,7 +305,7 @@ export function LabelsPrintView({
           <div className="flex items-center gap-3">
             <Button
               onClick={handlePrint}
-              disabled={flattenedLabels.length === 0}
+              disabled={flattenedLabels.length === 0 || sizeBlocksPrint}
               className="gap-2 font-semibold shadow-xs"
               size="lg"
             >
@@ -273,7 +337,7 @@ export function LabelsPrintView({
               >
                 <RadioGroupItem value="thermal" id="layout-thermal" className="sr-only" />
                 <span className="text-sm font-semibold">Thermal Roll</span>
-                <span className="text-xs text-muted-foreground mt-0.5">50 × 25 mm</span>
+                <span className="text-xs text-muted-foreground mt-0.5">{formatLabelSize(labelSize)}</span>
                 <span className="text-[10px] mt-1 text-muted-foreground">1 label / page</span>
               </label>
 
@@ -291,6 +355,91 @@ export function LabelsPrintView({
                 <span className="text-[10px] mt-1 text-muted-foreground">65 labels / sheet</span>
               </label>
             </RadioGroup>
+
+            {layout === 'thermal' && (
+              <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                <Label htmlFor="label-preset" className="text-xs font-medium">
+                  Label size on the roll
+                </Label>
+                <Select
+                  value={presetValue}
+                  onValueChange={(v) => {
+                    if (v === 'custom') return;
+                    const [w, h] = v.split('x');
+                    applySize(w, h);
+                  }}
+                >
+                  <SelectTrigger id="label-preset" className="h-9 w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {LABEL_PRESETS.map((p) => (
+                      <SelectItem key={`${p.widthMm}x${p.heightMm}`} value={`${p.widthMm}x${p.heightMm}`}>
+                        {formatLabelSize(p)}
+                      </SelectItem>
+                    ))}
+                    <SelectItem value="custom">Custom size</SelectItem>
+                  </SelectContent>
+                </Select>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="label-width" className="text-[11px] text-muted-foreground">
+                      Width (mm)
+                    </Label>
+                    <Input
+                      id="label-width"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.5"
+                      min={LABEL_LIMITS.minWidth}
+                      max={LABEL_LIMITS.maxWidth}
+                      value={widthText}
+                      onChange={(e) => applySize(e.target.value, heightText)}
+                      className="h-9 font-mono"
+                      aria-invalid={sizeError !== null}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="label-height" className="text-[11px] text-muted-foreground">
+                      Height (mm)
+                    </Label>
+                    <Input
+                      id="label-height"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.5"
+                      min={LABEL_LIMITS.minHeight}
+                      max={LABEL_LIMITS.maxHeight}
+                      value={heightText}
+                      onChange={(e) => applySize(widthText, e.target.value)}
+                      className="h-9 font-mono"
+                      aria-invalid={sizeError !== null}
+                    />
+                  </div>
+                </div>
+                {sizeError ? (
+                  <p className="text-xs text-destructive" role="alert">{sizeError}</p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground">
+                    In the print dialog pick the same paper size (or your label printer&apos;s
+                    {' '}{formatLabelSize(labelSize)} stock), margins None, scale 100%.
+                  </p>
+                )}
+                {!sizeError && !sameLabelSize(labelSize, savedSize) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleSaveSize}
+                    disabled={isSavingSize}
+                    className="w-full gap-1.5 text-xs"
+                  >
+                    {isSavingSize ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    Save {formatLabelSize(labelSize)} as default
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Options */}
@@ -532,7 +681,7 @@ export function LabelsPrintView({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />
-                Live Print Preview ({layout === 'thermal' ? '50 × 25 mm Thermal' : '38.1 × 21.2 mm A4'})
+                Live Print Preview ({layout === 'thermal' ? `${formatLabelSize(labelSize)} Thermal` : '38.1 × 21.2 mm A4'})
               </h3>
               <span className="text-xs text-muted-foreground">
                 Showing sample from {flattenedLabels.length} total labels
@@ -548,6 +697,7 @@ export function LabelsPrintView({
                     showPrice={showPrice}
                     showSupplier={showSupplier}
                     layout={layout}
+                    size={labelSize}
                   />
                 </div>
               ))}
@@ -575,6 +725,7 @@ export function LabelsPrintView({
                     showPrice={showPrice}
                     showSupplier={showSupplier}
                     layout="thermal"
+                    size={labelSize}
                   />
                 ))}
               </div>

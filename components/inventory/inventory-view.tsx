@@ -25,6 +25,7 @@ interface ProductPickerItem {
 
 interface InventoryViewProps {
   isOwner: boolean;
+  shopName: string;
   lowStockItems: LowStockProductItem[];
   productsForPicker: ProductPickerItem[];
   selectedProductId?: number;
@@ -33,6 +34,7 @@ interface InventoryViewProps {
 
 export function InventoryView({
   isOwner,
+  shopName,
   lowStockItems,
   productsForPicker,
   selectedProductId,
@@ -52,7 +54,8 @@ export function InventoryView({
   );
 
   const handleOpenAdjust = (prodId?: number) => {
-    setAdjustTargetProductId(prodId || selectedProductId || productsForPicker[0]?.id);
+    // The clicked part, or the one open in the history tab; otherwise the user must choose
+    setAdjustTargetProductId(prodId || selectedProductId);
     setAdjustDialogOpen(true);
   };
 
@@ -103,6 +106,7 @@ export function InventoryView({
         <TabsContent value="low-stock" className="space-y-4">
           <LowStockTable
             items={lowStockItems}
+            shopName={shopName}
             onAdjustProduct={isOwner ? handleOpenAdjust : undefined}
             isOwner={isOwner}
           />

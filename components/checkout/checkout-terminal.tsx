@@ -19,6 +19,8 @@ interface StoredCartData {
   items: CartLineItem[];
   customerInfo: CustomerInfo;
   discount: DiscountState;
+  /** Id sent with this cart's sale; kept so a retry after a lost answer can't sell twice. */
+  saleKey?: string | null;
 }
 
 interface CheckoutTerminalProps {
@@ -51,6 +53,12 @@ export function CheckoutTerminal({
   const [completedSale, setCompletedSale] = React.useState<CompleteSaleResultData | null>(null);
   const [isSuccessOpen, setIsSuccessOpen] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  // One id per cart, made on the first payment attempt and reused on every retry
+  const [saleKey, setSaleKey] = React.useState<string | null>(null);
+  const isSubmittingRef = React.useRef(false);
+  React.useEffect(() => {
+    isSubmittingRef.current = isSubmitting;
+  }, [isSubmitting]);
 
   // Unlinked barcode state (for owner linking)
   const [unlinkedBarcode, setUnlinkedBarcode] = React.useState<string | null>(null);
@@ -75,6 +83,9 @@ export function CheckoutTerminal({
           if (parsed.discount) {
             setDiscount(parsed.discount);
           }
+          if (parsed.saleKey) {
+            setSaleKey(parsed.saleKey);
+          }
         }
       } catch (e) {
         console.error('Failed to restore saved cart:', e);
@@ -91,12 +102,13 @@ export function CheckoutTerminal({
         items: cartItems,
         customerInfo,
         discount,
+        saleKey,
       };
       localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(stateToStore));
     } catch (e) {
       console.error('Failed to save cart to localStorage:', e);
     }
-  }, [cartItems, customerInfo, discount]);
+  }, [cartItems, customerInfo, discount, saleKey]);
 
   // 3. Decimal calculations for financial totals
   const { subtotal, discountAmount, total } = React.useMemo(() => {
@@ -176,6 +188,7 @@ export function CheckoutTerminal({
     setCartItems([]);
     setDiscount({ type: 'none', value: '0' });
     setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
+    setSaleKey(null);
     localStorage.removeItem(CART_STORAGE_KEY);
     toast.info('Cart cleared');
   }, []);
@@ -308,6 +321,8 @@ export function CheckoutTerminal({
         }
         return;
       } else if (e.key === 'Escape') {
+        // Never close the payment dialog mid-save: the cashier would think it was cancelled
+        if (isSubmittingRef.current) return;
         setIsDiscountOpen(false);
         setIsPaymentOpen(false);
         setIsSuccessOpen(false);
@@ -375,9 +390,22 @@ export function CheckoutTerminal({
       return;
     }
 
+    const key = saleKey ?? crypto.randomUUID();
+    if (!saleKey) {
+      setSaleKey(key);
+      // Save it before sending, so it survives a reload while the request is in flight
+      try {
+        const stored = JSON.parse(localStorage.getItem(CART_STORAGE_KEY) || '{}');
+        localStorage.setItem(CART_STORAGE_KEY, JSON.stringify({ ...stored, saleKey: key }));
+      } catch {
+        // storage unavailable: the in-memory key still protects retries on this page
+      }
+    }
+
     setIsSubmitting(true);
     try {
       const res = await completeSale({
+        clientSaleId: key,
         items: cartItems.map((i) => ({
           productId: i.productId,
           quantity: i.quantity,
@@ -400,10 +428,17 @@ export function CheckoutTerminal({
         return;
       }
 
+      if (res.data.alreadyRecorded) {
+        toast.info(`This sale was already saved as ${res.data.receiptNumber}. It was not charged again.`, {
+          duration: 6000,
+        });
+      }
+
       // Success: Clear cart & storage
       setCartItems([]);
       setDiscount({ type: 'none', value: '0' });
       setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
+      setSaleKey(null);
       localStorage.removeItem(CART_STORAGE_KEY);
 
       // Close payment dialog and open success dialog

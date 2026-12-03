@@ -6,7 +6,7 @@ import { SuppliersNav } from '@/components/suppliers/suppliers-nav';
 import { PaymentsTable } from '@/components/suppliers/payments-table';
 import { Button } from '@/components/ui/button';
 
-export const metadata: Metadata = { title: 'Supplier Payments | Jayaweera Logistic & Motors' };
+export const metadata: Metadata = { title: 'Supplier Payments' };
 
 export default async function SupplierPaymentsPage({
   searchParams,

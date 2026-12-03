@@ -1,0 +1,1 @@
+ALTER TABLE `settings` ADD `label_size` json;

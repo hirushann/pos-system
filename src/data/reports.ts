@@ -73,6 +73,8 @@ export interface DailySalesReportItem {
   salesCount: number;
   revenue: string;
   discount: string;
+  /** Customer refunds given that day; revenue, profit, cash and card are already net of them. */
+  refunds: string;
   profit: string;
   cash: string;
   card: string;
@@ -107,6 +109,54 @@ export interface DeadStockItem {
   tiedUpCapital: string;
   lastSoldAt: string | null;
 }
+
+/**
+ * Customer refunds count on the day of the return (the sale itself is never changed).
+ * profitLoss is what a return takes off profit: the refund, less the cost of goods that
+ * went back on the shelf (damaged goods stay a loss).
+ * Grouped by Colombo day of the return, or by the cashier of the original sale.
+ */
+interface RefundTotals {
+  refunds: Decimal;
+  cash: Decimal;
+  card: Decimal;
+  profitLoss: Decimal;
+}
+
+async function getRefunds(startUtc: Date, endUtc: Date, by: 'day' | 'cashier'): Promise<Map<string, RefundTotals>> {
+  const key =
+    by === 'day' ? sql`DATE_FORMAT(CONVERT_TZ(r.created_at, '+00:00', '+05:30'), '%Y-%m-%d')` : sql`s.cashier_id`;
+  const rows = await query<{ k: string; refunds: string; cash: string; card: string; profit_loss: string }>(sql`
+    SELECT
+      ${key} AS k,
+      COALESCE(SUM(ri.refund_amount), 0) AS refunds,
+      COALESCE(SUM(CASE WHEN r.refund_method = 'cash' THEN ri.refund_amount ELSE 0 END), 0) AS cash,
+      COALESCE(SUM(CASE WHEN r.refund_method = 'card' THEN ri.refund_amount ELSE 0 END), 0) AS card,
+      COALESCE(SUM(ri.refund_amount - CASE WHEN ri.restocked THEN ri.unit_cost * ri.quantity ELSE 0 END), 0) AS profit_loss
+    FROM sale_return_items ri
+    JOIN sale_returns r ON r.id = ri.return_id
+    JOIN sales s ON s.id = r.sale_id
+    WHERE r.created_at >= ${toSqlDateTime(startUtc)}
+      AND r.created_at <= ${toSqlDateTime(endUtc)}
+    GROUP BY k;
+  `);
+  return new Map(
+    rows.map((r) => [
+      r.k,
+      {
+        refunds: new Decimal(r.refunds),
+        cash: new Decimal(r.cash),
+        card: new Decimal(r.card),
+        profitLoss: new Decimal(r.profit_loss),
+      },
+    ]),
+  );
+}
+
+const NO_REFUNDS: RefundTotals = { refunds: new Decimal(0), cash: new Decimal(0), card: new Decimal(0), profitLoss: new Decimal(0) };
+
+/** a - b as a 2-decimal money string. */
+const minus = (a: string | undefined, b: Decimal) => new Decimal(a || 0).minus(b).toFixed(2);
 
 /**
  * Helper to compute comparison stats between today and last week's same weekday
@@ -218,10 +268,20 @@ export async function getDashboardSummaryMetrics(): Promise<DashboardMetricsSumm
     };
   };
 
-  const [todayData, lastWeekData] = await Promise.all([
+  const [todayData, lastWeekData, todayRefunds, lastWeekRefunds] = await Promise.all([
     querySingleDay(todayRange.startUtc, todayRange.endUtc),
     querySingleDay(lastWeekRange.startUtc, lastWeekRange.endUtc),
+    getRefunds(todayRange.startUtc, todayRange.endUtc, 'day'),
+    getRefunds(lastWeekRange.startUtc, lastWeekRange.endUtc, 'day'),
   ]);
+  // Revenue and profit are net of refunds given that day
+  for (const [data, refunds] of [
+    [todayData, todayRefunds.get(todayStr) ?? NO_REFUNDS],
+    [lastWeekData, lastWeekRefunds.get(lastWeekStr) ?? NO_REFUNDS],
+  ] as const) {
+    data.total_revenue = minus(data.total_revenue, refunds.refunds);
+    data.gross_profit = minus(data.gross_profit, refunds.profitLoss);
+  }
 
   return {
     todayDateStr: todayStr,
@@ -267,12 +327,17 @@ export async function getLast30DaysRevenue(): Promise<DailyRevenueChartPoint[]> 
     ORDER BY day ASC;
   `);
 
+  const refunds = await getRefunds(startRange.startUtc, endRange.endUtc, 'day');
   const resultMap = new Map<string, { revenue: string; count: number }>();
   for (const row of res) {
     resultMap.set(row.day, {
       revenue: row.revenue,
       count: Number(row.sales_count),
     });
+  }
+  for (const [day, r] of refunds) {
+    const cur = resultMap.get(day);
+    resultMap.set(day, { revenue: minus(cur?.revenue, r.refunds), count: cur?.count ?? 0 });
   }
 
   // Build continuous 30-day array so days with 0 sales are rendered cleanly
@@ -453,17 +518,45 @@ export async function getSalesByCashier(
     ORDER BY total_revenue DESC;
   `);
 
-  return res.map((r) => ({
-    cashierId: r.cashier_id,
-    cashierName: r.cashier_name || 'Unknown Cashier',
-    cashierEmail: r.cashier_email || '-',
-    salesCount: Number(r.sales_count),
-    totalRevenue: r.total_revenue,
-    cashRevenue: r.cash_revenue,
-    cardRevenue: r.card_revenue,
-    chequeRevenue: r.cheque_revenue,
-    grossProfit: r.gross_profit,
-  }));
+  // Refunds come off the cashier who made the original sale, on the day of the return
+  const refunds = await getRefunds(startRange.startUtc, endRange.endUtc, 'cashier');
+  const missing = [...refunds.keys()].filter((id) => !res.some((r) => r.cashier_id === id));
+  if (missing.length > 0) {
+    const names = await query<{ id: string; name: string; email: string }>(
+      sql`SELECT id, name, email FROM \`user\` WHERE id IN (${sql.join(missing.map((id) => sql`${id}`), sql`, `)})`,
+    );
+    for (const id of missing) {
+      const u = names.find((n) => n.id === id);
+      res.push({
+        cashier_id: id,
+        cashier_name: u?.name ?? null,
+        cashier_email: u?.email ?? null,
+        sales_count: '0',
+        total_revenue: '0',
+        cash_revenue: '0',
+        card_revenue: '0',
+        cheque_revenue: '0',
+        gross_profit: '0',
+      });
+    }
+  }
+
+  return res
+    .map((r) => {
+      const ref = refunds.get(r.cashier_id) ?? NO_REFUNDS;
+      return {
+        cashierId: r.cashier_id,
+        cashierName: r.cashier_name || 'Unknown Cashier',
+        cashierEmail: r.cashier_email || '-',
+        salesCount: Number(r.sales_count),
+        totalRevenue: minus(r.total_revenue, ref.refunds),
+        cashRevenue: minus(r.cash_revenue, ref.cash),
+        cardRevenue: minus(r.card_revenue, ref.card),
+        chequeRevenue: r.cheque_revenue,
+        grossProfit: minus(r.gross_profit, ref.profitLoss),
+      };
+    })
+    .sort((a, b) => Number(b.totalRevenue) - Number(a.totalRevenue));
 }
 
 /**
@@ -512,16 +605,24 @@ export async function getDailySalesReport(
     ORDER BY sale_date DESC;
   `);
 
-  return res.map((r) => ({
-    saleDate: r.sale_date,
-    salesCount: Number(r.sales_count),
-    revenue: r.revenue,
-    discount: r.discount,
-    profit: r.profit,
-    cash: r.cash,
-    card: r.card,
-    cheque: r.cheque,
-  }));
+  const refunds = await getRefunds(startRange.startUtc, endRange.endUtc, 'day');
+  const days = [...new Set([...res.map((r) => r.sale_date), ...refunds.keys()])].sort().reverse();
+
+  return days.map((day) => {
+    const r = res.find((row) => row.sale_date === day);
+    const ref = refunds.get(day) ?? NO_REFUNDS;
+    return {
+      saleDate: day,
+      salesCount: Number(r?.sales_count ?? 0),
+      revenue: minus(r?.revenue, ref.refunds),
+      discount: minus(r?.discount, new Decimal(0)),
+      refunds: ref.refunds.toFixed(2),
+      profit: minus(r?.profit, ref.profitLoss),
+      cash: minus(r?.cash, ref.cash),
+      card: minus(r?.card, ref.card),
+      cheque: minus(r?.cheque, new Decimal(0)),
+    };
+  });
 }
 
 /**

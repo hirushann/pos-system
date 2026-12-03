@@ -12,6 +12,7 @@ import {
   brands,
   sales,
   saleItems,
+  saleReturns,
   stockMovements,
   settings,
   receiptCounters,
@@ -20,7 +21,7 @@ import {
 import { requireUser, assertOwner } from '@/src/lib/auth-guards';
 import { getColomboDateString } from '@/src/lib/dates';
 import { searchCheckoutParts, type CheckoutPartItem } from '@/src/data/checkout';
-import { eq, sql, inArray, asc } from 'drizzle-orm';
+import { and, eq, sql, inArray, asc } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import Decimal from 'decimal.js';
 import { z } from 'zod';
@@ -64,6 +65,8 @@ const completeSaleInputSchema = z.object({
   customerName: z.string().trim().max(100).optional().nullable(),
   customerPhone: z.string().trim().max(30).optional().nullable(),
   vehicleNo: z.string().trim().max(30).optional().nullable(),
+  /** One id per cart from the register: a retry with the same id returns the sale already saved. */
+  clientSaleId: z.string().uuid('Invalid sale id').optional().nullable(),
 });
 
 export type CompleteSaleInput = z.infer<typeof completeSaleInputSchema>;
@@ -85,6 +88,35 @@ export interface CompleteSaleResultData {
   amountTendered: string | null;
   paymentMethod: 'cash' | 'card' | 'cheque';
   chequeNumber: string | null;
+  /** True when this cart had already been recorded (the earlier request's answer was lost). */
+  alreadyRecorded?: boolean;
+}
+
+/** The sale this cashier already recorded for this cart, if any. */
+async function findSaleByClientId(
+  clientSaleId: string,
+  cashierId: string,
+): Promise<CompleteSaleResultData | null> {
+  const [row] = await db
+    .select({
+      saleId: sales.id,
+      receiptNumber: sales.receiptNumber,
+      total: sales.total,
+      subtotal: sales.subtotal,
+      discount: sales.discount,
+      changeGiven: sales.changeGiven,
+      amountTendered: sales.amountTendered,
+      paymentMethod: sales.paymentMethod,
+      chequeNumber: sales.chequeNumber,
+    })
+    .from(sales)
+    .where(and(eq(sales.clientSaleId, clientSaleId), eq(sales.cashierId, cashierId)));
+  if (!row) return null;
+  return {
+    ...row,
+    paymentMethod: row.paymentMethod as CompleteSaleResultData['paymentMethod'],
+    alreadyRecorded: true,
+  };
 }
 
 // ============================================================================
@@ -138,6 +170,13 @@ export async function executeCompleteSale(
   }
 
   const input = parsed.data;
+  const clientSaleId = input.clientSaleId || null;
+
+  // A retry of a cart that was already saved: answer with that sale, don't sell again
+  if (clientSaleId) {
+    const existing = await findSaleByClientId(clientSaleId, user.id);
+    if (existing) return { success: true, data: existing };
+  }
 
   try {
     const saleResult = await db.transaction(async (tx) => {
@@ -308,6 +347,7 @@ export async function executeCompleteSale(
         .insert(sales)
         .values({
           receiptNumber,
+          clientSaleId,
           cashierId: user.id,
           status: 'completed',
           subtotal: subtotalDec.toFixed(2),
@@ -389,6 +429,11 @@ export async function executeCompleteSale(
       data: saleResult,
     };
   } catch (err: unknown) {
+    // Two copies of the same cart raced: the other one saved it (this one rolled back fully)
+    if (clientSaleId && getDbErrorKind(err) === 'unique') {
+      const existing = await findSaleByClientId(clientSaleId, user.id);
+      if (existing) return { success: true, data: existing };
+    }
     return {
       success: false,
       error: mapDatabaseError(err, 'Failed to complete sale transaction.'),
@@ -584,6 +629,16 @@ export async function executeVoidSale(
         throw new Error('This sale has already been voided.');
       }
 
+      // A void puts every item back, which would double-count items already returned
+      const [hasReturn] = await tx
+        .select({ id: saleReturns.id })
+        .from(saleReturns)
+        .where(eq(saleReturns.saleId, lockedSale.id))
+        .limit(1);
+      if (hasReturn) {
+        throw new Error('This sale has returns, so it cannot be voided. Return the remaining items instead.');
+      }
+
       // 2. Fetch all items for this sale
       const items = await tx
         .select()
@@ -695,8 +750,6 @@ export type DeleteSaleInput = z.infer<typeof deleteSaleInputSchema>;
 export interface DeleteSaleResultData {
   saleId: number;
   receiptNumber: string;
-  /** True when the sold items were put back into stock (completed sales). */
-  stockRestored: boolean;
 }
 
 export async function deleteSale(
@@ -709,9 +762,9 @@ export async function deleteSale(
 }
 
 /**
- * Permanently deletes a sale, its line items and its stock history lines.
- * - Completed sale: the sold quantities go back into stock first.
- * - Voided sale: stock was already returned by the void, so stock is not touched.
+ * Permanently deletes a VOIDED sale, its line items and its stock history lines.
+ * A completed sale must be voided first (with a reason, which also returns its stock),
+ * so a live sale can never vanish from the books in one step. Stock is not touched here.
  * Receipt numbers are not reused, so the invoice sequence keeps a gap.
  */
 export async function executeDeleteSale(
@@ -753,28 +806,9 @@ export async function executeDeleteSale(
         throw new Error('The receipt number you typed does not match this sale. Nothing was deleted.');
       }
 
-      const items = await tx
-        .select()
-        .from(saleItems)
-        .where(eq(saleItems.saleId, lockedSale.id));
-
-      // 3. A completed sale still holds stock: put it back (products locked in id order)
-      const stockRestored = lockedSale.status !== 'voided';
-      if (stockRestored && items.length > 0) {
-        const productIds = [...new Set(items.map((i) => i.productId))].sort((a, b) => a - b);
-        await tx
-          .select({ id: products.id })
-          .from(products)
-          .where(inArray(products.id, productIds))
-          .orderBy(asc(products.id))
-          .for('update');
-
-        for (const item of items) {
-          await tx
-            .update(products)
-            .set({ stockQty: sql`${products.stockQty} + ${item.quantity}` })
-            .where(eq(products.id, item.productId));
-        }
+      // 3. Only voided sales: a completed sale must go through Void (reason + stock back) first
+      if (lockedSale.status !== 'voided') {
+        throw new Error('Only voided sales can be deleted. Void this sale first (that also puts its items back into stock).');
       }
 
       // 4. Remove the sale's stock history, then the sale (its items go with it)
@@ -784,7 +818,6 @@ export async function executeDeleteSale(
       return {
         saleId: lockedSale.id,
         receiptNumber: lockedSale.receiptNumber,
-        stockRestored,
       };
     });
 

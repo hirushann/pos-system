@@ -2,7 +2,7 @@ import path from 'node:path';
 import { NextRequest, NextResponse } from 'next/server';
 import { renderToBuffer } from '@react-pdf/renderer';
 import { getSessionContext } from '@/src/lib/auth-guards';
-import { getShopProfile } from '@/src/data/shop';
+import { getShopProfile, getStoredLogo } from '@/src/data/shop';
 import { getColomboDateString } from '@/src/lib/dates';
 import {
   getDashboardSummaryMetrics,
@@ -50,9 +50,10 @@ export async function GET(request: NextRequest) {
     return new NextResponse('Invalid date range', { status: 400 });
   }
 
-  const [shop, summary, revenue, topParts, lowStockCount, cashiers, dailySales, stockValuation, deadStock] =
+  const [shop, storedLogo, summary, revenue, topParts, lowStockCount, cashiers, dailySales, stockValuation, deadStock] =
     await Promise.all([
       getShopProfile(),
+      getStoredLogo(),
       getDashboardSummaryMetrics(),
       getLast30DaysRevenue(),
       getTopParts(startDate, endDate),
@@ -67,7 +68,7 @@ export async function GET(request: NextRequest) {
     ReportPdf({
       data: {
         shop,
-        logo: path.join(process.cwd(), 'public', 'logo-invoice.png'),
+        logo: storedLogo?.bytes ?? path.join(process.cwd(), 'public', 'logo-invoice.png'),
         generatedAt: new Date(),
         startDate,
         endDate,

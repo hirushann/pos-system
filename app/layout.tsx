@@ -3,6 +3,7 @@ import { Geist } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { getShopProfile } from '@/src/data/shop';
 import './globals.css';
 
 const geistSans = Geist({
@@ -10,10 +11,13 @@ const geistSans = Geist({
   subsets: ['latin'],
 });
 
-export const metadata: Metadata = {
-  title: 'Jayaweera Logistic & Motors',
-  description: 'Point of Sale & Inventory System',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { shopName } = await getShopProfile();
+  return {
+    title: { default: shopName, template: `%s | ${shopName}` },
+    description: 'Point of Sale & Inventory System',
+  };
+}
 
 export default function RootLayout({
   children,

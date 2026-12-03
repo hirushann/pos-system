@@ -4,7 +4,7 @@ import { PayablesSummaryCards } from '@/components/suppliers/payables-summary-ca
 import { SuppliersNav } from '@/components/suppliers/suppliers-nav';
 import { SuppliersView } from '@/components/suppliers/suppliers-view';
 
-export const metadata: Metadata = { title: 'Suppliers | Jayaweera Logistic & Motors' };
+export const metadata: Metadata = { title: 'Suppliers' };
 
 export default async function SuppliersPage() {
   const [summary, suppliers] = await Promise.all([getPayablesSummary(), getSupplierList()]);
