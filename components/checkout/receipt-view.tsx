@@ -4,10 +4,10 @@ import * as React from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Printer, ArrowLeft } from 'lucide-react';
-import { formatLKR } from '@/src/lib/money';
-import { formatColomboTimestamp } from '@/src/lib/dates';
+import { formatAmount } from '@/src/lib/money';
 import type { ReceiptData } from '@/src/actions/sales';
-import { logoUrl } from '@/src/lib/logo';
+import { isPlaceholderLogo, logoUrl } from '@/src/lib/logo';
+import { billUnitLabel } from '@/src/lib/unit';
 import {
   DEFAULT_INVOICE_TEMPLATE,
   headerLinesOf,
@@ -25,6 +25,34 @@ interface ReceiptViewProps {
   logoSrc?: string;
 }
 
+const TIMEZONE = 'Asia/Colombo';
+
+/** "12/18/2026" in Colombo time. */
+function billDate(d: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TIMEZONE,
+    month: '2-digit',
+    day: '2-digit',
+    year: 'numeric',
+  }).format(d);
+}
+
+/** "12/18/2026 10:05" in Colombo time (24-hour). */
+function billDateTime(d: Date): string {
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+  return `${billDate(d)} ${time}`;
+}
+
+const rs = (value: string) => `Rs ${formatAmount(value)}`;
+
+const PAYMENT_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', cheque: 'Cheque' };
+
+/** The 80 mm thermal bill: shop header, invoice details, item table, totals, payment, footer. */
 export function ReceiptView({
   data,
   template = DEFAULT_INVOICE_TEMPLATE,
@@ -34,9 +62,19 @@ export function ReceiptView({
 }: ReceiptViewProps) {
   const { sale, items, shop, cashierName } = data;
   const headerLines = headerLinesOf(template);
-
-  const paymentMethodName = sale.paymentMethod.toUpperCase();
+  const createdAt = new Date(sale.createdAt);
   const isVoided = sale.status === 'voided';
+  const hasDiscount = Number(sale.discount) > 0;
+  const payment = PAYMENT_LABELS[sale.paymentMethod.toLowerCase()] ?? sale.paymentMethod;
+  // The src whose image turned out to be the blank placeholder (no logo uploaded yet)
+  const [blankLogoSrc, setBlankLogoSrc] = React.useState<string | null>(null);
+  const checkLogo = (img: HTMLImageElement | null) => {
+    if (img && isPlaceholderLogo(img)) setBlankLogoSrc(logoSrc);
+  };
+  const footerLines = (shop.receiptFooter ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   // Automatically trigger print on mount
   React.useEffect(() => {
@@ -55,7 +93,7 @@ export function ReceiptView({
   }, [preview]);
 
   return (
-    <div className={preview ? 'flex flex-col items-center' : 'min-h-screen bg-muted/40 py-6 px-3 flex flex-col items-center'}>
+    <div className={preview ? 'flex flex-col items-center' : 'min-h-screen bg-muted/40 py-6 px-3 flex flex-col items-center print:min-h-0 print:p-0'}>
       {/* Screen action toolbar - hidden during printing */}
       {!preview && (
         <div className="mb-6 flex items-center justify-between gap-3 w-full max-w-[80mm] print:hidden">
@@ -66,195 +104,173 @@ export function ReceiptView({
             </Link>
           </Button>
 
-          <Button
-            onClick={() => window.print()}
-            size="sm"
-            className="gap-1.5 text-xs font-semibold shadow-xs"
-          >
+          <Button onClick={() => window.print()} size="sm" className="gap-1.5 text-xs font-semibold shadow-xs">
             <Printer className="h-3.5 w-3.5" />
             <span>Print Receipt</span>
           </Button>
         </div>
       )}
 
-      {/* 80mm Thermal Receipt Container */}
+      {/* 80mm thermal bill. Printers lose ~4 mm at each edge, so the content sits inside 72 mm. */}
       <div
-        className="w-full max-w-[80mm] bg-white text-black p-4 text-xs font-mono shadow-md border rounded-sm print:m-0 print:p-0 print:border-none print:shadow-none print:w-[80mm] print:max-w-[80mm]"
-        style={{
-          fontFeatureSettings: '"tnum"',
-        }}
+        className="w-[80mm] bg-white text-black px-[4mm] py-[5mm] text-[12px] leading-snug shadow-md border rounded-sm print:m-0 print:border-none print:shadow-none print:rounded-none print:py-[2mm]"
+        style={{ fontFamily: '"Times New Roman", Times, Georgia, serif', fontVariantNumeric: 'tabular-nums' }}
       >
-        {/* VOIDED or REPRINT Header Banners */}
         {isVoided && (
-          <div className="border-2 border-black p-1 text-center font-black text-sm uppercase tracking-widest mb-2 bg-neutral-100">
+          <div className="border-2 border-black p-1 text-center font-bold text-[13px] uppercase tracking-widest mb-2">
             *** VOIDED ***
           </div>
         )}
-
         {!isVoided && isReprint && (
-          <div className="border border-dashed border-black p-1 text-center font-bold text-xs uppercase tracking-wider mb-2">
+          <div className="border border-dashed border-black p-1 text-center font-bold text-[11px] uppercase tracking-wider mb-2">
             ** REPRINT **
           </div>
         )}
 
-        {/* Shop Header */}
-        <div className="text-center space-y-0.5 pb-2">
+        {/* Shop header */}
+        <div className="text-center pb-3">
           {template.showLogo && (
             // eslint-disable-next-line @next/next/no-img-element -- must load before the page prints
-            <img src={logoSrc} alt="" className="mx-auto mb-1 h-12 w-auto max-w-[50mm] object-contain grayscale" />
+            <img
+              src={logoSrc}
+              alt=""
+              ref={checkLogo}
+              onLoad={(e) => checkLogo(e.currentTarget)}
+              className={`mx-auto mb-2 h-12 w-auto max-w-[50mm] object-contain grayscale ${blankLogoSrc === logoSrc ? 'hidden' : ''}`}
+            />
           )}
-          <h1 className="text-sm font-black uppercase tracking-tight leading-snug">
-            {shop.shopName}
-          </h1>
-          {shop.address && (
-            <p className="text-[11px] leading-tight text-neutral-800">
-              {shop.address}
-            </p>
-          )}
-          {shop.phone && (
-            <p className="text-[11px] leading-tight text-neutral-800">
-              Tel: {shop.phone}
-            </p>
-          )}
+          <h1 className="text-[15px] font-bold uppercase tracking-wide leading-tight mb-3">{shop.shopName}</h1>
+          {shop.address && <p className="whitespace-pre-line text-[12px] leading-snug">{shop.address}</p>}
+          {shop.phone && <p className="text-[12px] leading-snug mt-0.5">{shop.phone}</p>}
           {headerLines.map((line, i) => (
-            <p key={i} className="text-[11px] leading-tight text-neutral-800">
-              {line}
-            </p>
+            <p key={i} className="text-[12px] leading-snug">{line}</p>
           ))}
         </div>
 
-        <div className="border-b border-dashed border-neutral-400 my-2" />
+        <Rule />
 
-        {/* Receipt Meta */}
-        <div className="space-y-1 text-[11px]">
-          <div className="flex justify-between">
-            <span className="text-neutral-600">Receipt No:</span>
-            <span className="font-bold">{sale.receiptNumber}</span>
+        {/* Invoice details */}
+        <div className="py-2 space-y-1 text-[12px]">
+          <div className="flex justify-between gap-2">
+            <span className="font-bold">Invoice No.</span>
+            <span>{sale.receiptNumber}</span>
           </div>
-          <div className="flex justify-between">
-            <span className="text-neutral-600">Date/Time:</span>
-            <span>{formatColomboTimestamp(sale.createdAt)}</span>
+          <div className="flex justify-between gap-2">
+            <span className="font-bold">Date</span>
+            <span>{billDateTime(createdAt)}</span>
           </div>
+          {template.showCustomer && (
+            <>
+              <div className="font-bold">Customer</div>
+              <div>{sale.customerName || 'Walk-In Customer'}</div>
+              <div>
+                <span className="font-bold">Mobile:</span> {sale.customerPhone ?? ''}
+              </div>
+              {sale.vehicleNo && (
+                <div>
+                  <span className="font-bold">Vehicle No:</span> <span className="uppercase">{sale.vehicleNo}</span>
+                </div>
+              )}
+            </>
+          )}
           {template.showCashier && (
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Cashier:</span>
-              <span className="font-semibold">{cashierName}</span>
-            </div>
-          )}
-          {template.showCustomer && sale.customerName && (
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Customer:</span>
-              <span>{sale.customerName}</span>
-            </div>
-          )}
-          {template.showCustomer && sale.vehicleNo && (
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Vehicle No:</span>
-              <span className="font-bold uppercase">{sale.vehicleNo}</span>
+            <div>
+              <span className="font-bold">Cashier:</span> {cashierName}
             </div>
           )}
         </div>
 
-        <div className="border-b border-dashed border-neutral-400 my-2" />
+        {/* Items */}
+        <table className="w-full mt-2 border-collapse text-[11.5px]">
+          <colgroup>
+            <col />
+            <col className="w-[13mm]" />
+            <col className="w-[15mm]" />
+            <col className="w-[15mm]" />
+          </colgroup>
+          <thead>
+            <tr className="font-bold align-bottom">
+              <th className="text-left font-bold pb-1"># Product</th>
+              <th className="text-center font-bold pb-1">Quantity</th>
+              <th className="text-right font-bold pb-1">Unit Price</th>
+              <th className="text-right font-bold pb-1">Subtotal</th>
+            </tr>
+            <tr>
+              <td colSpan={4} className="border-b border-dotted border-black" />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, i) => (
+              <tr key={item.id} className="align-middle">
+                <td className="py-1 pr-1 break-words">
+                  <span className="mr-1">{i + 1}</span>
+                  {item.partNumber ? `${item.partNumber}-` : ''}
+                  {item.productName}
+                </td>
+                <td className="py-1 text-center leading-tight">
+                  {item.quantity.toFixed(2)}
+                  <br />
+                  {billUnitLabel(item.unit)}
+                </td>
+                <td className="py-1 text-right">{formatAmount(item.unitPrice)}</td>
+                <td className="py-1 text-right">{formatAmount(item.lineTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
 
-        {/* Column Headers */}
-        <div className="flex justify-between text-[10px] font-bold text-neutral-700 pb-1">
-          <span className="w-1/2">ITEM / PART NO</span>
-          <span className="w-1/4 text-center">QTY x PRICE</span>
-          <span className="w-1/4 text-right">TOTAL</span>
-        </div>
+        <div className="mt-2" />
+        <Rule />
 
-        <div className="border-b border-neutral-300 my-1" />
+        {/* Totals */}
+        <div className="py-2 ml-auto w-[80%] space-y-1">
+          <Row label="Subtotal:" value={rs(sale.subtotal)} strong />
+          {hasDiscount && <Row label="Discount" value={`(-) ${rs(sale.discount)}`} />}
+          <Row label="Total:" value={rs(sale.total)} strong />
 
-        {/* Item Lines */}
-        <div className="space-y-2 py-1">
-          {items.map((item) => (
-            <div key={item.id} className="text-[11px] leading-tight">
-              <div className="font-semibold text-neutral-900">
-                {item.productName}
-              </div>
-              <div className="flex justify-between text-neutral-700 text-[10px] pt-0.5">
-                <span className="w-1/2 truncate font-bold text-neutral-800">
-                  {item.partNumber}
-                </span>
-                <span className="w-1/4 text-center tabular-nums">
-                  {item.quantity} x {formatLKR(item.unitPrice).replace('Rs. ', '')}
-                </span>
-                <span className="w-1/4 text-right font-bold text-neutral-900 tabular-nums">
-                  {formatLKR(item.lineTotal).replace('Rs. ', '')}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="border-b border-dashed border-neutral-400 my-2" />
-
-        {/* Financial Totals */}
-        <div className="space-y-1 text-[11px]">
-          <div className="flex justify-between text-neutral-700">
-            <span>Subtotal:</span>
-            <span className="font-semibold tabular-nums">{formatLKR(sale.subtotal)}</span>
-          </div>
-
-          {Number(sale.discount) > 0 && (
-            <div className="flex justify-between text-neutral-700">
-              <span>Discount:</span>
-              <span className="font-semibold tabular-nums">-{formatLKR(sale.discount)}</span>
+          {template.showPayment && (
+            <div className="pt-1 space-y-1">
+              <Row label={`${payment} (${billDate(createdAt)})`} value={rs(sale.total)} />
+              {sale.paymentMethod === 'cheque' && sale.chequeNumber && (
+                <Row label="Cheque No." value={sale.chequeNumber} />
+              )}
+              {sale.amountTendered && Number(sale.changeGiven ?? 0) > 0 && (
+                <>
+                  <Row label="Cash Tendered" value={rs(sale.amountTendered)} />
+                  <Row label="Change" value={rs(sale.changeGiven ?? '0')} />
+                </>
+              )}
+              <Row label="Total Paid" value={rs(sale.total)} />
             </div>
           )}
-
-          <div className="border-t border-neutral-800 pt-1 flex justify-between text-sm font-black text-black">
-            <span>TOTAL:</span>
-            <span className="tabular-nums">{formatLKR(sale.total)}</span>
-          </div>
         </div>
 
-        <div className="border-b border-dashed border-neutral-400 my-2" />
+        <Rule />
 
-        {/* Payment Details */}
-        {template.showPayment && (
-          <div className="space-y-1 text-[11px]">
-            <div className="flex justify-between">
-              <span className="text-neutral-600">Payment Method:</span>
-              <span className="font-bold">{paymentMethodName}</span>
-            </div>
-
-            {sale.paymentMethod === 'cheque' && sale.chequeNumber && (
-              <div className="flex justify-between">
-                <span className="text-neutral-600">Cheque No:</span>
-                <span className="tabular-nums font-semibold">{sale.chequeNumber}</span>
-              </div>
-            )}
-
-            {sale.amountTendered && (
-              <div className="flex justify-between">
-                <span className="text-neutral-600">Cash Tendered:</span>
-                <span className="tabular-nums font-semibold">{formatLKR(sale.amountTendered)}</span>
-              </div>
-            )}
-
-            {sale.changeGiven && (
-              <div className="flex justify-between font-bold text-neutral-900">
-                <span>Change Due:</span>
-                <span className="tabular-nums">{formatLKR(sale.changeGiven)}</span>
-              </div>
-            )}
+        {/* Footer: earlier lines in italics, the last line bold (e.g. "Thank you and come again") */}
+        {footerLines.length > 0 && (
+          <div className="text-center pt-2 space-y-1 text-[12px]">
+            {footerLines.map((line, i) => (
+              <p key={i} className={i === footerLines.length - 1 ? 'font-bold tracking-wide' : 'italic'}>
+                {line}
+              </p>
+            ))}
           </div>
         )}
-
-        <div className="border-b border-dashed border-neutral-400 my-3" />
-
-        {/* Footer Notice */}
-        <div className="text-center space-y-1 text-[10px] text-neutral-600">
-          {shop.receiptFooter && (
-            <p className="leading-snug">{shop.receiptFooter}</p>
-          )}
-          <p className="text-[9px] uppercase tracking-widest text-neutral-500 pt-1">
-            * {sale.receiptNumber} *
-          </p>
-        </div>
       </div>
+    </div>
+  );
+}
+
+function Rule() {
+  return <div className="border-b border-dashed border-neutral-500" />;
+}
+
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`flex justify-between gap-3 ${strong ? 'text-[14px] font-bold' : 'text-[12px]'}`}>
+      <span className="text-right flex-1">{label}</span>
+      <span className="w-[27mm] shrink-0 text-right whitespace-nowrap">{value}</span>
     </div>
   );
 }

@@ -468,6 +468,8 @@ export interface ReceiptData {
     productName: string;
     partNumber: string;
     quantity: number;
+    /** The product's unit of measure ("pcs", "set", ...), printed next to the quantity. */
+    unit: string;
     unitPrice: string;
     lineTotal: string;
   }>;
@@ -521,10 +523,12 @@ export async function executeGetSaleReceiptData(saleId: number): Promise<Receipt
       productName: saleItems.productName,
       partNumber: saleItems.partNumber,
       quantity: saleItems.quantity,
+      unit: products.unit,
       unitPrice: saleItems.unitPrice,
       lineTotal: saleItems.lineTotal,
     })
     .from(saleItems)
+    .innerJoin(products, eq(products.id, saleItems.productId))
     .where(eq(saleItems.saleId, sale.id))
     .orderBy(asc(saleItems.id));
 

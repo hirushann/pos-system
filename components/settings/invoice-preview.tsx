@@ -16,9 +16,9 @@ const THERMAL_WIDTH_MM = 80;
 const SAMPLE_DATE = new Date('2026-01-15T10:30:00+05:30');
 
 const SAMPLE_ITEMS = [
-  { id: 1, productId: 1, productName: 'Front Brake Pad Set', partNumber: 'BP-1042', quantity: 1, unitPrice: '6500.00', lineTotal: '6500.00' },
-  { id: 2, productId: 2, productName: 'Engine Oil 5W-30 (4L)', partNumber: 'EO-5304', quantity: 2, unitPrice: '8250.00', lineTotal: '16500.00' },
-  { id: 3, productId: 3, productName: 'Oil Filter', partNumber: 'OF-2211', quantity: 1, unitPrice: '1450.00', lineTotal: '1450.00' },
+  { id: 1, productId: 1, productName: 'Front Brake Pad Set', partNumber: 'BP-1042', quantity: 1, unit: 'pcs', unitPrice: '6500.00', lineTotal: '6500.00' },
+  { id: 2, productId: 2, productName: 'Engine Oil 5W-30 (4L)', partNumber: 'EO-5304', quantity: 2, unit: 'pcs', unitPrice: '8250.00', lineTotal: '16500.00' },
+  { id: 3, productId: 3, productName: 'Oil Filter', partNumber: 'OF-2211', quantity: 1, unit: 'pcs', unitPrice: '1450.00', lineTotal: '1450.00' },
 ];
 
 const SAMPLE_SALE: SaleDetail = {

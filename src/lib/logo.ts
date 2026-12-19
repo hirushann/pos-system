@@ -7,6 +7,13 @@ export const DEFAULT_LOGOS = {
 
 export type LogoFallback = keyof typeof DEFAULT_LOGOS;
 
+/**
+ * True for the built-in invoice logo, a tiny transparent placeholder shown until the shop
+ * uploads its own. Printed documents hide it so it leaves no blank gap.
+ */
+export const isPlaceholderLogo = (img: HTMLImageElement) =>
+  img.complete && img.naturalWidth > 0 && img.naturalWidth <= 8;
+
 /** URL of the company logo: the uploaded one, or the given built-in image when none is set. */
 export const logoUrl = (fallback: LogoFallback = 'emblem') => `/api/logo?fallback=${fallback}`;
 

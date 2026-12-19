@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeUnit } from '@/src/lib/unit';
+import { billUnitLabel, normalizeUnit } from '@/src/lib/unit';
 
 describe('normalizeUnit', () => {
   it('keeps normal units', () => {
@@ -15,5 +15,18 @@ describe('normalizeUnit', () => {
     expect(normalizeUnit('')).toBe('pcs');
     expect(normalizeUnit('12')).toBe('pcs');
     expect(normalizeUnit(null)).toBe('pcs');
+  });
+});
+
+describe('billUnitLabel', () => {
+  it('prints pieces as Pc(s), like a thermal bill', () => {
+    expect(billUnitLabel('pcs')).toBe('Pc(s)');
+    expect(billUnitLabel('PC')).toBe('Pc(s)');
+    expect(billUnitLabel(null)).toBe('Pc(s)');
+  });
+
+  it('capitalises any other unit', () => {
+    expect(billUnitLabel('set')).toBe('Set');
+    expect(billUnitLabel('litre')).toBe('Litre');
   });
 });
