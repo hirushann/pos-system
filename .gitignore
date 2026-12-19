@@ -51,3 +51,4 @@ next-env.d.ts
 /owner.txt
 !.env.example
 /graphify-out/
+/admin-login.txt
