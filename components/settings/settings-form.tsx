@@ -124,7 +124,7 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
                   name="phone"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="0778253254"
+                  placeholder="077 123 4567"
                   className="h-10 focus-visible:ring-2 focus-visible:ring-ring"
                   disabled={isSaving}
                 />
@@ -145,7 +145,7 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
                   name="address"
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
-                  placeholder="Mahena, Ambeepussa"
+                  placeholder="No. 12, Main Street, Colombo"
                   className="h-10 focus-visible:ring-2 focus-visible:ring-ring"
                   disabled={isSaving}
                 />
