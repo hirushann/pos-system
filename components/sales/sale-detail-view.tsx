@@ -204,7 +204,18 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
             <span>Customer Details</span>
           </div>
           <p className="text-sm font-semibold text-foreground">
-            {sale.customerName || 'Walk-in Customer'}
+            {sale.customerId ? (
+              <Link href={`/customers/${sale.customerId}`} className="text-primary underline-offset-4 hover:underline">
+                {sale.customerName || 'Customer'}
+              </Link>
+            ) : (
+              sale.customerName || 'Walk-in Customer'
+            )}
+            {sale.priceLevel !== 'retail' && (
+              <Badge variant="secondary" className="ml-1.5 text-[10px] capitalize">
+                {sale.priceLevel} prices
+              </Badge>
+            )}
           </p>
           {sale.customerPhone && (
             <p className="text-xs text-muted-foreground flex items-center gap-1 font-mono">
@@ -330,7 +341,7 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
                     Return #{r.id} · {formatColomboTimestamp(r.createdAt)} · by {r.createdByName}
                   </span>
                   <span className="font-mono font-bold text-destructive">
-                    -{formatLKR(r.refundAmount)} ({r.refundMethod === 'cash' ? 'Cash' : 'Card'})
+                    -{formatLKR(r.refundAmount)} ({r.refundMethod === 'cash' ? 'Cash' : r.refundMethod === 'card' ? 'Card' : 'Off balance'})
                   </span>
                 </div>
                 <p className="text-muted-foreground">Reason: {r.reason}</p>

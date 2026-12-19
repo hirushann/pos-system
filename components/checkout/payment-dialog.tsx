@@ -14,7 +14,10 @@ import { Label } from '@/components/ui/label';
 import { formatLKR } from '@/src/lib/money';
 import { computeCashPayment } from '@/src/lib/cash-payment';
 import Decimal from 'decimal.js';
-import { Banknote, CreditCard, Landmark, Loader2, ArrowRight, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Banknote, CreditCard, Landmark, Loader2, ArrowRight, CheckCircle2, AlertCircle, BookUser } from 'lucide-react';
+import type { PickedCustomer } from './customer-picker';
+
+type Method = 'cash' | 'card' | 'cheque' | 'credit';
 
 interface PaymentDialogProps {
   open: boolean;
@@ -24,13 +27,14 @@ interface PaymentDialogProps {
   discountAmount: Decimal;
   itemCount: number;
   onConfirmSale: (payment: {
-    method: 'cash' | 'card' | 'cheque';
+    method: Method;
     amountTendered?: string;
     chequeNumber?: string;
     chequeBank?: string;
     chequeDate?: string;
   }) => Promise<void>;
   isSubmitting: boolean;
+  customer: PickedCustomer | null;
 }
 
 export function PaymentDialog({
@@ -42,8 +46,9 @@ export function PaymentDialog({
   itemCount,
   onConfirmSale,
   isSubmitting,
+  customer,
 }: PaymentDialogProps) {
-  const [method, setMethod] = React.useState<'cash' | 'card' | 'cheque'>('cash');
+  const [method, setMethod] = React.useState<Method>('cash');
   const [chequeNumber, setChequeNumber] = React.useState('');
   const [chequeBank, setChequeBank] = React.useState('');
   const [chequeDate, setChequeDate] = React.useState('');
@@ -71,7 +76,7 @@ export function PaymentDialog({
 
   // Balance to give back (or how much is still missing)
   const paymentState = React.useMemo(() => {
-    if (method === 'card' || method === 'cheque') {
+    if (method === 'card' || method === 'cheque' || method === 'credit') {
       return {
         status: 'ok' as const,
         isValid: true,
@@ -134,6 +139,12 @@ export function PaymentDialog({
         chequeBank: chequeBank.trim() || undefined,
         chequeDate: chequeDate || undefined,
       });
+    } else if (method === 'credit') {
+      if (!customer) {
+        setValidationError('Choose a registered customer in the cart first.');
+        return;
+      }
+      await onConfirmSale({ method: 'credit' });
     } else {
       await onConfirmSale({
         method: 'card',
@@ -167,7 +178,7 @@ export function PaymentDialog({
 
         <form onSubmit={handleSubmit} className="space-y-5 py-2">
           {/* Method Selection Tabs */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-4 gap-3">
             <button
               type="button"
               onClick={() => {
@@ -213,6 +224,21 @@ export function PaymentDialog({
             >
               <Landmark className="h-5 w-5" />
               <span>Cheque</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMethod('credit');
+                setValidationError(null);
+              }}
+              className={`flex items-center justify-center gap-2.5 rounded-lg border p-3 font-semibold text-sm transition-all ${
+                method === 'credit'
+                  ? 'border-primary bg-primary/10 text-primary ring-2 ring-primary/20'
+                  : 'border-border bg-card hover:bg-muted/50 text-muted-foreground'
+              }`}
+            >
+              <BookUser className="h-5 w-5" />
+              <span>Credit</span>
             </button>
           </div>
 
@@ -339,6 +365,45 @@ export function PaymentDialog({
                 </div>
               )}
 
+              {validationError && (
+                <p className="text-xs font-medium text-destructive flex items-center gap-1">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  <span>{validationError}</span>
+                </p>
+              )}
+            </div>
+          ) : method === 'credit' ? (
+            <div className="space-y-2">
+              {customer ? (
+                <div className="rounded-xl border p-4 space-y-1.5 text-sm">
+                  <div className="font-semibold">{customer.name}</div>
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Owes now</span>
+                    <span className="font-mono">{formatLKR(customer.balance)}</span>
+                  </div>
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Credit limit</span>
+                    <span className="font-mono">
+                      {customer.creditLimit === null ? 'No limit' : formatLKR(customer.creditLimit)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t pt-1.5 font-semibold">
+                    <span>Will owe after this bill</span>
+                    <span className="font-mono">{formatLKR(new Decimal(customer.balance).plus(total))}</span>
+                  </div>
+                  {customer.creditLimit !== null &&
+                    new Decimal(customer.balance).plus(total).greaterThan(customer.creditLimit) && (
+                      <p className="flex items-center gap-1 text-xs font-medium text-destructive">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        This goes over the credit limit, so the sale will be refused.
+                      </p>
+                    )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                  Credit sales need a registered customer. Close this, open <strong>Customer</strong> in the cart and pick one.
+                </div>
+              )}
               {validationError && (
                 <p className="text-xs font-medium text-destructive flex items-center gap-1">
                   <AlertCircle className="h-3.5 w-3.5" />

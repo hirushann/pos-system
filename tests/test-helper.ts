@@ -58,6 +58,8 @@ export async function resetTestDatabase(): Promise<TestSeedData> {
     'sale_items',
     'stock_movements',
     'sales',
+    'customer_payments',
+    'customers',
     'receipt_counters',
     'product_barcodes',
     'product_fitments',

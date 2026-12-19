@@ -1,0 +1,251 @@
+'use client';
+
+import * as React from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ArrowLeft, Loader2, Pencil, Trash2, Wallet } from 'lucide-react';
+import Decimal from 'decimal.js';
+import { toast } from 'sonner';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { formatAmount, formatLKR } from '@/src/lib/money';
+import { formatColomboTimestamp } from '@/src/lib/dates';
+import { PRICE_LEVEL_LABELS, type PriceLevel } from '@/src/lib/price-levels';
+import { deleteCustomerPayment, recordCustomerPayment } from '@/src/actions/customers';
+import type { LedgerEntry } from '@/src/lib/customer-ops';
+import { CustomerFormDialog } from './customer-form-dialog';
+
+const METHOD_LABEL: Record<string, string> = {
+  cash: 'Cash',
+  card: 'Card',
+  cheque: 'Cheque',
+  bank_transfer: 'Bank transfer',
+  credit: 'Credit',
+};
+
+export interface CustomerDetailProps {
+  customer: {
+    id: number;
+    name: string;
+    phone: string | null;
+    priceLevel: PriceLevel;
+    creditLimit: string | null;
+    address: string | null;
+    notes: string | null;
+    isActive: boolean;
+  };
+  balance: string;
+  ledger: LedgerEntry[];
+  isOwner: boolean;
+}
+
+function PaymentDialog({ customerId, owes, open, onOpenChange }: { customerId: number; owes: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const router = useRouter();
+  const [amount, setAmount] = React.useState(owes);
+  const [method, setMethod] = React.useState<'cash' | 'card' | 'cheque' | 'bank_transfer'>('cash');
+  const [reference, setReference] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    const res = await recordCustomerPayment({ customerId, amount, method, reference });
+    setBusy(false);
+    if (!res.success) return toast.error(res.error);
+    toast.success(`Payment recorded. Still owes ${formatLKR(res.data!.balance)}`);
+    onOpenChange(false);
+    setReference('');
+    router.refresh();
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Receive payment</DialogTitle>
+          <DialogDescription>Owes {formatLKR(owes)}.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="p-amount">Amount (Rs.)</Label>
+            <Input id="p-amount" required inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Paid by</Label>
+            <Select value={method} onValueChange={(v) => setMethod(v as typeof method)}>
+              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="cash">Cash</SelectItem>
+                <SelectItem value="card">Card</SelectItem>
+                <SelectItem value="cheque">Cheque</SelectItem>
+                <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="p-ref">Reference (cheque no., slip no.)</Label>
+            <Input id="p-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button type="submit" disabled={busy} className="gap-1.5">
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              Record payment
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function CustomerDetailView({ customer, balance, ledger, isOwner }: CustomerDetailProps) {
+  const router = useRouter();
+  const [editing, setEditing] = React.useState(false);
+  const [paying, setPaying] = React.useState(false);
+  const owes = new Decimal(balance);
+
+  const removePayment = async (id: number) => {
+    if (!confirm('Delete this payment? What the customer owes goes back up.')) return;
+    const res = await deleteCustomerPayment(id);
+    if (!res.success) return toast.error(res.error);
+    toast.success('Payment deleted');
+    router.refresh();
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Link href="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <ArrowLeft className="h-3.5 w-3.5" /> Customers
+          </Link>
+          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">
+            {customer.name}
+            <Badge variant={customer.priceLevel === 'retail' ? 'outline' : 'secondary'}>
+              {PRICE_LEVEL_LABELS[customer.priceLevel]} prices
+            </Badge>
+            {!customer.isActive && <Badge variant="secondary">Inactive</Badge>}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {[customer.phone, customer.address].filter(Boolean).join(' · ') || 'No contact details'}
+          </p>
+          {customer.notes && <p className="text-xs text-muted-foreground">{customer.notes}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {isOwner && (
+            <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>
+              <Pencil className="h-3.5 w-3.5" /> Edit
+            </Button>
+          )}
+          <Button size="sm" className="gap-1.5" onClick={() => setPaying(true)} disabled={!owes.greaterThan(0)}>
+            <Wallet className="h-3.5 w-3.5" /> Receive payment
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Owes now</p>
+          <p className={`mt-2 font-mono text-2xl font-bold ${owes.greaterThan(0) ? 'text-amber-600 dark:text-amber-400' : ''}`}>
+            {formatLKR(owes)}
+          </p>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Credit limit</p>
+          <p className="mt-2 font-mono text-2xl font-bold">
+            {customer.creditLimit === null ? 'No limit' : new Decimal(customer.creditLimit).isZero() ? 'Cash only' : formatLKR(customer.creditLimit)}
+          </p>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40 text-xs">
+              <TableHead>Date</TableHead>
+              <TableHead>What</TableHead>
+              <TableHead>Reference</TableHead>
+              <TableHead className="text-right">Amount</TableHead>
+              <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody className="text-xs">
+            {ledger.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No sales or payments yet.</TableCell>
+              </TableRow>
+            )}
+            {ledger.map((l) => (
+              <TableRow key={`${l.kind}-${l.id}`} className={l.voided ? 'opacity-50' : ''}>
+                <TableCell className="whitespace-nowrap">{formatColomboTimestamp(l.date)}</TableCell>
+                <TableCell>
+                  {l.kind === 'sale' ? (
+                    <>
+                      {l.method === 'credit' ? 'Sale on credit' : `Sale (${METHOD_LABEL[l.method] ?? l.method})`}
+                      {l.voided && <Badge variant="destructive" className="ml-1.5 text-[10px]">Voided</Badge>}
+                    </>
+                  ) : l.kind === 'return' ? (
+                    l.method === 'credit' ? 'Return (off the balance)' : `Return (refunded, ${METHOD_LABEL[l.method] ?? l.method})`
+                  ) : (
+                    `Payment (${METHOD_LABEL[l.method] ?? l.method})`
+                  )}
+                </TableCell>
+                <TableCell className="font-mono">
+                  {l.kind === 'sale' ? (
+                    <Link href={`/sales/${l.id}`} className="text-primary hover:underline">{l.reference}</Link>
+                  ) : (
+                    l.reference || '-'
+                  )}
+                </TableCell>
+                <TableCell className={`text-right font-mono ${l.kind === 'payment' || (l.kind === 'return' && l.method === 'credit') ? 'text-emerald-600 dark:text-emerald-400' : l.method === 'credit' ? 'font-semibold' : 'text-muted-foreground'}`}>
+                  {formatAmount(l.amount)}
+                </TableCell>
+                <TableCell>
+                  {isOwner && l.kind === 'payment' && (
+                    <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Delete payment" onClick={() => removePayment(l.id)}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Only sales on credit add to what the customer owes, and their returns come off it. Other sales and cash refunds are listed for reference.
+      </p>
+
+      <PaymentDialog key={balance} customerId={customer.id} owes={balance} open={paying} onOpenChange={setPaying} />
+      {isOwner && (
+        <CustomerFormDialog
+          open={editing}
+          onOpenChange={setEditing}
+          customerId={customer.id}
+          isOwner
+          initial={{
+            name: customer.name,
+            phone: customer.phone ?? '',
+            priceLevel: customer.priceLevel,
+            creditLimit: customer.creditLimit ?? '',
+            address: customer.address ?? '',
+            notes: customer.notes ?? '',
+            isActive: customer.isActive,
+          }}
+        />
+      )}
+    </div>
+  );
+}

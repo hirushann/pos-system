@@ -176,6 +176,7 @@ export function SalesFilters({ isOwner, cashiers, defaultDate }: SalesFiltersPro
               <SelectItem value="cash">Cash Only</SelectItem>
               <SelectItem value="card">Card Only</SelectItem>
               <SelectItem value="cheque">Cheque Only</SelectItem>
+              <SelectItem value="credit">Credit Only</SelectItem>
             </SelectContent>
           </Select>
         </div>

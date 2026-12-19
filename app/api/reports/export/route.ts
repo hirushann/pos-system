@@ -53,6 +53,7 @@ export async function GET(request: NextRequest) {
       'Cash Sales (LKR)',
       'Card Payments (LKR)',
       'Cheque Payments (LKR)',
+      'Credit Sales (LKR)',
     ];
     const lines = [formatRow(headers)];
 
@@ -64,6 +65,7 @@ export async function GET(request: NextRequest) {
     let totalCash = new Decimal(0);
     let totalCard = new Decimal(0);
     let totalCheque = new Decimal(0);
+    let totalCredit = new Decimal(0);
 
     for (const r of rows) {
       lines.push(
@@ -77,6 +79,7 @@ export async function GET(request: NextRequest) {
           r.cash,
           r.card,
           r.cheque,
+          r.credit,
         ]),
       );
 
@@ -88,6 +91,7 @@ export async function GET(request: NextRequest) {
       totalCash = totalCash.plus(new Decimal(r.cash || 0));
       totalCard = totalCard.plus(new Decimal(r.card || 0));
       totalCheque = totalCheque.plus(new Decimal(r.cheque || 0));
+      totalCredit = totalCredit.plus(new Decimal(r.credit || 0));
     }
 
     // Add total row
@@ -102,6 +106,7 @@ export async function GET(request: NextRequest) {
         totalCash.toFixed(2),
         totalCard.toFixed(2),
         totalCheque.toFixed(2),
+        totalCredit.toFixed(2),
       ]),
     );
 

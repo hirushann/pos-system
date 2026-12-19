@@ -43,6 +43,7 @@ export function CashierSalesTable({ cashiers }: CashierSalesTableProps) {
                   <TableHead className="text-right">Cash</TableHead>
                   <TableHead className="text-right">Card</TableHead>
                   <TableHead className="text-right">Cheque</TableHead>
+                  <TableHead className="text-right">Credit</TableHead>
                   <TableHead className="text-right">Gross Profit</TableHead>
                   <TableHead className="text-right">Total Revenue</TableHead>
                 </TableRow>
@@ -74,6 +75,9 @@ export function CashierSalesTable({ cashiers }: CashierSalesTableProps) {
                         <Landmark className="h-3 w-3 text-sky-600" />
                         <span>{formatLKR(c.chequeRevenue)}</span>
                       </div>
+                    </TableCell>
+                    <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
+                      {formatLKR(c.creditRevenue)}
                     </TableCell>
                     <TableCell className="text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
                       {formatLKR(c.grossProfit)}

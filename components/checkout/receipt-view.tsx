@@ -8,6 +8,7 @@ import { formatAmount } from '@/src/lib/money';
 import type { ReceiptData } from '@/src/actions/sales';
 import { isPlaceholderLogo, logoUrl } from '@/src/lib/logo';
 import { billUnitLabel } from '@/src/lib/unit';
+import { PRICE_LEVEL_LABELS } from '@/src/lib/price-levels';
 import {
   DEFAULT_INVOICE_TEMPLATE,
   headerLinesOf,
@@ -50,7 +51,7 @@ function billDateTime(d: Date): string {
 
 const rs = (value: string) => `Rs ${formatAmount(value)}`;
 
-const PAYMENT_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', cheque: 'Cheque' };
+const PAYMENT_LABELS: Record<string, string> = { cash: 'Cash', card: 'Card', cheque: 'Cheque', credit: 'Credit' };
 
 /** The 80 mm thermal bill: shop header, invoice details, item table, totals, payment, footer. */
 export function ReceiptView({
@@ -66,6 +67,7 @@ export function ReceiptView({
   const isVoided = sale.status === 'voided';
   const hasDiscount = Number(sale.discount) > 0;
   const payment = PAYMENT_LABELS[sale.paymentMethod.toLowerCase()] ?? sale.paymentMethod;
+  const isCredit = sale.paymentMethod.toLowerCase() === 'credit';
   // The src whose image turned out to be the blank placeholder (no logo uploaded yet)
   const [blankLogoSrc, setBlankLogoSrc] = React.useState<string | null>(null);
   const checkLogo = (img: HTMLImageElement | null) => {
@@ -173,6 +175,11 @@ export function ReceiptView({
               )}
             </>
           )}
+          {sale.priceLevel !== 'retail' && (
+            <div>
+              <span className="font-bold">Price:</span> {PRICE_LEVEL_LABELS[sale.priceLevel]}
+            </div>
+          )}
           {template.showCashier && (
             <div>
               <span className="font-bold">Cashier:</span> {cashierName}
@@ -240,7 +247,13 @@ export function ReceiptView({
                   <Row label="Change" value={rs(sale.changeGiven ?? '0')} />
                 </>
               )}
-              <Row label="Total Paid" value={rs(sale.total)} />
+              {isCredit ? (
+                sale.customerBalanceAfter !== null && (
+                  <Row label="Balance Due" value={rs(sale.customerBalanceAfter)} strong />
+                )
+              ) : (
+                <Row label="Total Paid" value={rs(sale.total)} />
+              )}
             </div>
           )}
         </div>

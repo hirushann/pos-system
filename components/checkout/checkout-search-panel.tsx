@@ -25,6 +25,7 @@ import { formatLKR } from '@/src/lib/money';
 import { searchPartsAction } from '@/src/actions/sales';
 import type { CheckoutPartItem, VehicleMakeOption } from '@/src/data/checkout';
 import { toast } from 'sonner';
+import { priceForLevel, PRICE_LEVEL_LABELS, type LevelDefaults, type PriceLevel } from '@/src/lib/price-levels';
 
 interface CheckoutSearchPanelProps {
   initialProducts: CheckoutPartItem[];
@@ -32,6 +33,8 @@ interface CheckoutSearchPanelProps {
   onAddToCart: (product: CheckoutPartItem) => void;
   onProcessBarcodeScan?: (code: string) => Promise<boolean>;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  priceLevel: PriceLevel;
+  levelDefaults: LevelDefaults;
 }
 
 export function CheckoutSearchPanel({
@@ -40,6 +43,8 @@ export function CheckoutSearchPanel({
   onAddToCart,
   onProcessBarcodeScan,
   searchInputRef,
+  priceLevel,
+  levelDefaults,
 }: CheckoutSearchPanelProps) {
   const [query, setQuery] = React.useState('');
   const [selectedMakeId, setSelectedMakeId] = React.useState<number | undefined>(undefined);
@@ -217,7 +222,7 @@ export function CheckoutSearchPanel({
               type="text"
               autoFocus
               aria-label="Search spare parts"
-              placeholder="Search part #, alternate #, SKU or name (e.g. BP-4521)..."
+              placeholder="Search part #, alternate #, SKU, name, brand or rack (e.g. BP-4521)..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
@@ -402,7 +407,7 @@ export function CheckoutSearchPanel({
                     {item.binLocation && (
                       <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground font-mono">
                         <MapPin className="h-3 w-3" />
-                        <span>{item.binLocation}</span>
+                        <span>Rack/Bin {item.binLocation}</span>
                       </span>
                     )}
                   </div>
@@ -445,8 +450,13 @@ export function CheckoutSearchPanel({
                   {/* Price */}
                   <div className="min-w-[90px] text-right">
                     <div className="font-mono text-base font-extrabold text-foreground tabular-nums tracking-tight">
-                      {formatLKR(item.price)}
+                      {formatLKR(priceForLevel(item, priceLevel, levelDefaults))}
                     </div>
+                    {priceLevel !== 'retail' && (
+                      <div className="text-[10px] text-muted-foreground">
+                        {PRICE_LEVEL_LABELS[priceLevel]} · retail {formatLKR(item.price)}
+                      </div>
+                    )}
                   </div>
 
                   {/* Action icon */}

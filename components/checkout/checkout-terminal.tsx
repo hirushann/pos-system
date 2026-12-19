@@ -12,6 +12,8 @@ import { playScanSuccessBeep, playScanErrorBeep } from '@/src/lib/audio-beeper';
 import { LinkBarcodeDialog } from './link-barcode-dialog';
 import Decimal from 'decimal.js';
 import { toast } from 'sonner';
+import { isPriceLevel, priceForLevel, type LevelDefaults, type PriceLevel } from '@/src/lib/price-levels';
+import { CustomerPicker, PriceLevelSwitch, type PickedCustomer } from './customer-picker';
 
 const CART_STORAGE_KEY = 'pos_checkout_cart_v1';
 
@@ -19,6 +21,8 @@ interface StoredCartData {
   items: CartLineItem[];
   customerInfo: CustomerInfo;
   discount: DiscountState;
+  customer?: PickedCustomer | null;
+  walkInLevel?: PriceLevel;
   /** Id sent with this cart's sale; kept so a retry after a lost answer can't sell twice. */
   saleKey?: string | null;
 }
@@ -28,6 +32,21 @@ interface CheckoutTerminalProps {
   vehicleMakes: VehicleMakeOption[];
   isOwner: boolean;
   cashierMaxDiscountPct: string;
+  levelDefaults: LevelDefaults;
+}
+
+/** Re-prices a cart line for a price level (old saved carts only have unitPrice = retail). */
+function repriceLine(line: CartLineItem, level: PriceLevel, defaults: LevelDefaults): CartLineItem {
+  const retail = line.retailPrice ?? line.unitPrice;
+  return {
+    ...line,
+    retailPrice: retail,
+    unitPrice: priceForLevel(
+      { price: retail, garagePrice: line.garagePrice ?? null, wholesalePrice: line.wholesalePrice ?? null },
+      level,
+      defaults,
+    ),
+  };
 }
 
 export function CheckoutTerminal({
@@ -35,6 +54,7 @@ export function CheckoutTerminal({
   vehicleMakes,
   isOwner,
   cashierMaxDiscountPct,
+  levelDefaults,
 }: CheckoutTerminalProps) {
   const [cartItems, setCartItems] = React.useState<CartLineItem[]>([]);
   const [customerInfo, setCustomerInfo] = React.useState<CustomerInfo>({
@@ -46,6 +66,11 @@ export function CheckoutTerminal({
     type: 'none',
     value: '0',
   });
+  const [customer, setCustomer] = React.useState<PickedCustomer | null>(null);
+  // Owner-only level for a sale with no customer picked; a picked customer's own level always wins.
+  const [walkInLevel, setWalkInLevel] = React.useState<PriceLevel>('retail');
+  const ownLevel: PriceLevel = isOwner ? walkInLevel : 'retail';
+  const priceLevel: PriceLevel = customer?.priceLevel ?? ownLevel;
 
   // Dialog visibility states
   const [isDiscountOpen, setIsDiscountOpen] = React.useState(false);
@@ -83,6 +108,12 @@ export function CheckoutTerminal({
           if (parsed.discount) {
             setDiscount(parsed.discount);
           }
+          if (parsed.customer) {
+            setCustomer(parsed.customer);
+          }
+          if (parsed.walkInLevel && isPriceLevel(parsed.walkInLevel)) {
+            setWalkInLevel(parsed.walkInLevel);
+          }
           if (parsed.saleKey) {
             setSaleKey(parsed.saleKey);
           }
@@ -102,13 +133,15 @@ export function CheckoutTerminal({
         items: cartItems,
         customerInfo,
         discount,
+        customer,
+        walkInLevel,
         saleKey,
       };
       localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(stateToStore));
     } catch (e) {
       console.error('Failed to save cart to localStorage:', e);
     }
-  }, [cartItems, customerInfo, discount, saleKey]);
+  }, [cartItems, customerInfo, discount, customer, walkInLevel, saleKey]);
 
   // 3. Decimal calculations for financial totals
   const { subtotal, discountAmount, total } = React.useMemo(() => {
@@ -162,7 +195,10 @@ export function CheckoutTerminal({
             productId: product.id,
             name: product.name,
             partNumber: product.partNumber,
-            unitPrice: product.price,
+            unitPrice: priceForLevel(product, priceLevel, levelDefaults),
+            retailPrice: product.price,
+            garagePrice: product.garagePrice,
+            wholesalePrice: product.wholesalePrice,
             stockQty: product.stockQty,
             quantity: Math.min(qtyToAdd, product.stockQty),
             unit: product.unit,
@@ -171,7 +207,32 @@ export function CheckoutTerminal({
         ];
       });
     },
-    [],
+    [priceLevel, levelDefaults],
+  );
+
+  /** Picking a garage / wholesale customer re-prices the whole cart. */
+  const handleSelectCustomer = React.useCallback(
+    (c: PickedCustomer | null) => {
+      setCustomer(c);
+      const level = c?.priceLevel ?? ownLevel;
+      setCartItems((prev) => prev.map((l) => repriceLine(l, level, levelDefaults)));
+      if (c) {
+        setCustomerInfo((info) => ({
+          ...info,
+          name: info.name.trim() ? info.name : c.name,
+          phone: info.phone.trim() ? info.phone : (c.phone ?? ''),
+        }));
+      }
+    },
+    [levelDefaults, ownLevel],
+  );
+
+  const handleSetWalkInLevel = React.useCallback(
+    (level: PriceLevel) => {
+      setWalkInLevel(level);
+      setCartItems((prev) => prev.map((l) => repriceLine(l, level, levelDefaults)));
+    },
+    [levelDefaults],
   );
 
   const handleUpdateQuantity = React.useCallback((productId: number, newQty: number) => {
@@ -188,6 +249,8 @@ export function CheckoutTerminal({
     setCartItems([]);
     setDiscount({ type: 'none', value: '0' });
     setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
+    setCustomer(null);
+    setWalkInLevel('retail');
     setSaleKey(null);
     localStorage.removeItem(CART_STORAGE_KEY);
     toast.info('Cart cleared');
@@ -232,6 +295,8 @@ export function CheckoutTerminal({
           binLocation: p.binLocation,
           unit: p.unit,
           price: p.price,
+          garagePrice: p.garagePrice,
+          wholesalePrice: p.wholesalePrice,
           stockQty: p.stockQty,
           alternateNumbers: [],
         };
@@ -379,7 +444,7 @@ export function CheckoutTerminal({
 
   // 6. Complete Sale Execution
   const handleConfirmSale = async (payment: {
-    method: 'cash' | 'card' | 'cheque';
+    method: 'cash' | 'card' | 'cheque' | 'credit';
     amountTendered?: string;
     chequeNumber?: string;
     chequeBank?: string;
@@ -411,6 +476,8 @@ export function CheckoutTerminal({
           quantity: i.quantity,
         })),
         paymentMethod: payment.method,
+        customerId: customer?.id ?? null,
+        priceLevel: customer ? null : ownLevel,
         amountTendered: payment.amountTendered,
         chequeNumber: payment.chequeNumber,
         chequeBank: payment.chequeBank,
@@ -438,6 +505,8 @@ export function CheckoutTerminal({
       setCartItems([]);
       setDiscount({ type: 'none', value: '0' });
       setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
+      setCustomer(null);
+      setWalkInLevel('retail');
       setSaleKey(null);
       localStorage.removeItem(CART_STORAGE_KEY);
 
@@ -524,6 +593,8 @@ export function CheckoutTerminal({
             initialProducts={initialProducts}
             vehicleMakes={vehicleMakes}
             onAddToCart={handleAddToCart}
+            priceLevel={priceLevel}
+            levelDefaults={levelDefaults}
             onProcessBarcodeScan={handleProcessBarcodeScan}
             searchInputRef={searchInputRef}
           />
@@ -544,6 +615,16 @@ export function CheckoutTerminal({
             total={total}
             onOpenDiscount={() => setIsDiscountOpen(true)}
             onOpenPayment={() => setIsPaymentOpen(true)}
+            priceLevel={priceLevel}
+            customerSlot={
+              <CustomerPicker value={customer} onChange={handleSelectCustomer} />
+            }
+            levelSlot={
+              isOwner && !customer ? (
+                <PriceLevelSwitch value={walkInLevel} onChange={handleSetWalkInLevel} />
+              ) : null
+            }
+            hasCustomer={customer !== null}
           />
         </div>
       </div>
@@ -569,6 +650,7 @@ export function CheckoutTerminal({
         itemCount={cartItems.reduce((acc, curr) => acc + curr.quantity, 0)}
         onConfirmSale={handleConfirmSale}
         isSubmitting={isSubmitting}
+        customer={customer}
       />
 
       {/* Sale Success Modal */}

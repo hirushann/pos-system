@@ -86,6 +86,9 @@ export const products = mysqlTable(
     binLocation: varchar('bin_location', { length: 255 }),
     costPrice: decimal('cost_price', { precision: 12, scale: 2 }).notNull().default('0'),
     price: decimal('price', { precision: 10, scale: 2 }).notNull(),
+    /** Own garage / wholesale price. NULL = retail less the shop's default % for that level. */
+    garagePrice: decimal('garage_price', { precision: 10, scale: 2 }),
+    wholesalePrice: decimal('wholesale_price', { precision: 10, scale: 2 }),
     stockQty: int('stock_qty').notNull().default(0),
     reorderLevel: int('reorder_level').notNull().default(0),
     isActive: boolean('is_active').notNull().default(true),
@@ -97,6 +100,10 @@ export const products = mysqlTable(
   },
   (t) => [
     check('products_price_check', sql`${t.price} >= 0`),
+    check(
+      'products_level_prices_check',
+      sql`(${t.garagePrice} IS NULL OR ${t.garagePrice} >= 0) AND (${t.wholesalePrice} IS NULL OR ${t.wholesalePrice} >= 0)`,
+    ),
     check('products_cost_price_check', sql`${t.costPrice} >= 0`),
     check('products_stock_qty_check', sql`${t.stockQty} >= 0`),
     check('products_reorder_level_check', sql`${t.reorderLevel} >= 0`),
@@ -215,7 +222,7 @@ export const sales = mysqlTable(
     total: decimal('total', { precision: 12, scale: 2 }).notNull(),
     amountTendered: decimal('amount_tendered', { precision: 12, scale: 2 }),
     changeGiven: decimal('change_given', { precision: 12, scale: 2 }),
-    /** cash | card | cheque. (Used to be inferred from amount_tendered, which cheques also leave empty.) */
+    /** cash | card | cheque | credit. (Used to be inferred from amount_tendered, which cheques also leave empty.) */
     paymentMethod: varchar('payment_method', { length: 16 }).notNull().default('cash'),
     chequeNumber: varchar('cheque_number', { length: 64 }),
     chequeBank: varchar('cheque_bank', { length: 255 }),
@@ -225,9 +232,16 @@ export const sales = mysqlTable(
     customerName: varchar('customer_name', { length: 255 }),
     customerPhone: varchar('customer_phone', { length: 255 }),
     vehicleNo: varchar('vehicle_no', { length: 255 }),
+    /** Registered customer, if one was picked. Required for credit sales. */
+    customerId: bigint('customer_id', { mode: 'number' }).references((): AnyMySqlColumn => customers.id),
+    /** retail | garage | wholesale: which price list the lines were charged at. */
+    priceLevel: varchar('price_level', { length: 16 }).notNull().default('retail'),
     createdAt: ts('created_at').notNull().default(nowSql),
   },
   (t) => [
+    check('sales_price_level_check', sql`${t.priceLevel} IN ('retail', 'garage', 'wholesale')`),
+    check('sales_credit_customer_check', sql`${t.paymentMethod} <> 'credit' OR ${t.customerId} IS NOT NULL`),
+    index('sales_customer_id_idx').on(t.customerId),
     check('sales_status_check', sql`${t.status} IN ('completed', 'voided')`),
     check(
       'sales_voided_check',
@@ -235,7 +249,7 @@ export const sales = mysqlTable(
     ),
     check('sales_discount_check', sql`${t.discount} >= 0 AND ${t.discount} <= ${t.subtotal}`),
     check('sales_total_check', sql`${t.total} = ${t.subtotal} - ${t.discount}`),
-    check('sales_payment_method_check', sql`${t.paymentMethod} IN ('cash', 'card', 'cheque')`),
+    check('sales_payment_method_check', sql`${t.paymentMethod} IN ('cash', 'card', 'cheque', 'credit')`),
     check(
       'sales_cheque_check',
       sql`(${t.paymentMethod} = 'cheque') = (${t.chequeStatus} IS NOT NULL) AND (${t.chequeStatus} IS NULL OR ${t.chequeStatus} IN ('pending', 'cleared', 'bounced'))`,
@@ -288,7 +302,7 @@ export const saleReturns = mysqlTable(
     saleId: bigint('sale_id', { mode: 'number' })
       .notNull()
       .references(() => sales.id),
-    /** cash | card: how the money went back to the customer. */
+    /** cash | card | credit: how the money went back (credit = off the customer's balance). */
     refundMethod: varchar('refund_method', { length: 16 }).notNull(),
     refundAmount: decimal('refund_amount', { precision: 12, scale: 2 }).notNull(),
     reason: text('reason').notNull(),
@@ -298,7 +312,7 @@ export const saleReturns = mysqlTable(
     createdAt: ts('created_at').notNull().default(nowSql),
   },
   (t) => [
-    check('sale_returns_refund_method_check', sql`${t.refundMethod} IN ('cash', 'card')`),
+    check('sale_returns_refund_method_check', sql`${t.refundMethod} IN ('cash', 'card', 'credit')`),
     check('sale_returns_refund_amount_check', sql`${t.refundAmount} >= 0`),
     index('sale_returns_sale_id_idx').on(t.saleId),
     index('sale_returns_created_at_idx').on(t.createdAt),
@@ -346,6 +360,8 @@ export const cashUps = mysqlTable(
     // Figures as they were when the day was closed (later sales don't change them)
     cashSales: decimal('cash_sales', { precision: 12, scale: 2 }).notNull(),
     cashRefunds: decimal('cash_refunds', { precision: 12, scale: 2 }).notNull(),
+    /** Cash credit customers paid in towards what they owe. */
+    cashReceived: decimal('cash_received', { precision: 12, scale: 2 }).notNull().default('0.00'),
     expectedCash: decimal('expected_cash', { precision: 12, scale: 2 }).notNull(),
     countedCash: decimal('counted_cash', { precision: 12, scale: 2 }).notNull(),
     /** counted - expected: negative = short, positive = over. */
@@ -419,6 +435,9 @@ export const settings = mysqlTable(
     cashierMaxDiscountPct: decimal('cashier_max_discount_pct', { precision: 5, scale: 2 })
       .notNull()
       .default('5.00'),
+    /** Default % off retail for garage / wholesale customers when a product has no own price for that level. */
+    garageDiscountPct: decimal('garage_discount_pct', { precision: 5, scale: 2 }).notNull().default('0.00'),
+    wholesaleDiscountPct: decimal('wholesale_discount_pct', { precision: 5, scale: 2 }).notNull().default('0.00'),
     // Company logo (PNG/JPEG bytes), served by /api/logo; null = the built-in logo
     logo: mediumblob('logo', { mode: 'buffer' }),
     logoType: varchar('logo_type', { length: 32 }),
@@ -437,6 +456,66 @@ export const settings = mysqlTable(
       'settings_cashier_max_discount_pct_check',
       sql`${t.cashierMaxDiscountPct} >= 0 AND ${t.cashierMaxDiscountPct} <= 100`,
     ),
+    check(
+      'settings_level_discount_pct_check',
+      sql`${t.garageDiscountPct} BETWEEN 0 AND 100 AND ${t.wholesaleDiscountPct} BETWEEN 0 AND 100`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Customers: garages, wholesale buyers and regulars. They get a price level and can buy on credit.
+// ---------------------------------------------------------------------------
+export const customers = mysqlTable(
+  'customers',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    name: varchar('name', { length: 255 }).notNull(),
+    phone: varchar('phone', { length: 30 }),
+    /** retail | garage | wholesale */
+    priceLevel: varchar('price_level', { length: 16 }).notNull().default('retail'),
+    /** Most this customer may owe. NULL = no limit; 0 = no credit allowed. */
+    creditLimit: decimal('credit_limit', { precision: 12, scale: 2 }),
+    address: varchar('address', { length: 255 }),
+    notes: text('notes'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: ts('created_at').notNull().default(nowSql),
+    updatedAt: ts('updated_at')
+      .notNull()
+      .default(nowSql)
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check('customers_price_level_check', sql`${t.priceLevel} IN ('retail', 'garage', 'wholesale')`),
+    check('customers_credit_limit_check', sql`${t.creditLimit} IS NULL OR ${t.creditLimit} >= 0`),
+    index('customers_name_idx').on(t.name),
+    index('customers_phone_idx').on(t.phone),
+  ],
+);
+
+/** Money a customer paid towards what they owe from credit sales. */
+export const customerPayments = mysqlTable(
+  'customer_payments',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    customerId: bigint('customer_id', { mode: 'number' })
+      .notNull()
+      .references(() => customers.id),
+    amount: decimal('amount', { precision: 12, scale: 2 }).notNull(),
+    /** cash | card | cheque | bank_transfer */
+    method: varchar('method', { length: 16 }).notNull(),
+    reference: varchar('reference', { length: 255 }),
+    note: text('note'),
+    receivedBy: varchar('received_by', { length: 255 })
+      .notNull()
+      .references(() => user.id),
+    createdAt: ts('created_at').notNull().default(nowSql),
+  },
+  (t) => [
+    check('customer_payments_amount_check', sql`${t.amount} > 0`),
+    check('customer_payments_method_check', sql`${t.method} IN ('cash', 'card', 'cheque', 'bank_transfer')`),
+    index('customer_payments_customer_idx').on(t.customerId),
+    index('customer_payments_created_at_idx').on(t.createdAt),
   ],
 );
 
@@ -794,6 +873,9 @@ export type NewStockMovement = typeof stockMovements.$inferInsert;
 
 export type ReceiptCounter = typeof receiptCounters.$inferSelect;
 export type NewReceiptCounter = typeof receiptCounters.$inferInsert;
+
+export type Customer = typeof customers.$inferSelect;
+export type CustomerPayment = typeof customerPayments.$inferSelect;
 
 export type Settings = typeof settings.$inferSelect;
 export type NewSettings = typeof settings.$inferInsert;

@@ -53,8 +53,18 @@ const updateSettingsSchema = z.object({
       return !isNaN(num) && num >= 0 && num <= 100;
     }, 'Cashier maximum discount percentage must be between 0% and 100%'),
   // Optional so older callers that only save the shop details keep working
+  garageDiscountPct: levelPct('Garage').optional(),
+  wholesaleDiscountPct: levelPct('Wholesale').optional(),
   invoiceTemplate: invoiceTemplateSchema.optional(),
 });
+
+function levelPct(label: string) {
+  return z
+    .string()
+    .trim()
+    .regex(/^\d+(\.\d{1,2})?$/, `${label} discount must be a number such as 10 or 7.5`)
+    .refine((v) => parseFloat(v) <= 100, `${label} discount cannot be more than 100%`);
+}
 
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
 
@@ -64,6 +74,9 @@ export interface SettingsData {
   phone: string | null;
   receiptFooter: string | null;
   cashierMaxDiscountPct: string;
+  /** Default % off retail for garage / wholesale customers (a product's own level price wins). */
+  garageDiscountPct: string;
+  wholesaleDiscountPct: string;
   invoiceTemplate: InvoiceTemplate;
 }
 
@@ -73,6 +86,8 @@ const settingsColumns = {
   phone: settings.phone,
   receiptFooter: settings.receiptFooter,
   cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
+  garageDiscountPct: settings.garageDiscountPct,
+  wholesaleDiscountPct: settings.wholesaleDiscountPct,
   invoiceTemplate: settings.invoiceTemplate,
 };
 
@@ -107,6 +122,8 @@ export async function getSettingsData(): Promise<SettingsData> {
       phone: DEFAULT_SHOP.phone,
       receiptFooter: DEFAULT_SHOP.receiptFooter,
       cashierMaxDiscountPct: DEFAULT_SHOP.cashierMaxDiscountPct,
+      garageDiscountPct: '0.00',
+      wholesaleDiscountPct: '0.00',
       invoiceTemplate: DEFAULT_INVOICE_TEMPLATE,
     }
   );
@@ -138,6 +155,12 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
   const data = parsed.data;
   // Leave the stored template alone when the caller didn't send one
   const template = data.invoiceTemplate ? { invoiceTemplate: data.invoiceTemplate } : {};
+  const levels = {
+    ...(data.garageDiscountPct !== undefined && { garageDiscountPct: parseFloat(data.garageDiscountPct).toFixed(2) }),
+    ...(data.wholesaleDiscountPct !== undefined && {
+      wholesaleDiscountPct: parseFloat(data.wholesaleDiscountPct).toFixed(2),
+    }),
+  };
 
   try {
     await db
@@ -150,6 +173,7 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
         receiptFooter: data.receiptFooter || null,
         cashierMaxDiscountPct: parseFloat(data.cashierMaxDiscountPct).toFixed(2),
         ...template,
+        ...levels,
       })
       .onDuplicateKeyUpdate({
         set: {
@@ -159,6 +183,7 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
           receiptFooter: data.receiptFooter || null,
           cashierMaxDiscountPct: parseFloat(data.cashierMaxDiscountPct).toFixed(2),
           ...template,
+          ...levels,
         },
       });
 

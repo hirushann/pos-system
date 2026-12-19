@@ -122,6 +122,8 @@ function ProductFormContent({
   const [binLocation, setBinLocation] = React.useState(product ? product.binLocation || '' : '');
   const [costPrice, setCostPrice] = React.useState(product ? product.costPrice || '0.00' : '0.00');
   const [price, setPrice] = React.useState(product ? product.price : '0.00');
+  const [garagePrice, setGaragePrice] = React.useState(product?.garagePrice ?? '');
+  const [wholesalePrice, setWholesalePrice] = React.useState(product?.wholesalePrice ?? '');
   const [reorderLevel, setReorderLevel] = React.useState(
     product ? product.reorderLevel.toString() : '5',
   );
@@ -252,6 +254,8 @@ function ProductFormContent({
           binLocation: binLocation.trim() || null,
           costPrice: costPrice.trim() || '0.00',
           price: price.trim() || '0.00',
+          garagePrice: garagePrice.trim() || null,
+          wholesalePrice: wholesalePrice.trim() || null,
           reorderLevel: reorderLevelNum,
           isActive,
           alternatePartNumbers: validAlts,
@@ -277,6 +281,8 @@ function ProductFormContent({
           binLocation: binLocation.trim() || null,
           costPrice: costPrice.trim() || '0.00',
           price: price.trim() || '0.00',
+          garagePrice: garagePrice.trim() || null,
+          wholesalePrice: wholesalePrice.trim() || null,
           reorderLevel: reorderLevelNum,
           openingStock: openingStockNum,
           isActive,
@@ -590,6 +596,35 @@ function ProductFormContent({
                   <p className="text-2xs text-muted-foreground">Logged as &apos;opening&apos; movement</p>
                 </>
               )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="prod-garage-price">Garage Price (Rs.)</Label>
+              <Input
+                id="prod-garage-price"
+                type="number"
+                step="0.01"
+                min="0"
+                value={garagePrice}
+                onChange={(e) => setGaragePrice(e.target.value)}
+                placeholder="Empty = shop default discount"
+              />
+              {fieldErrors.garagePrice && <p className="text-xs font-medium text-destructive">{fieldErrors.garagePrice}</p>}
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="prod-wholesale-price">Wholesale Price (Rs.)</Label>
+              <Input
+                id="prod-wholesale-price"
+                type="number"
+                step="0.01"
+                min="0"
+                value={wholesalePrice}
+                onChange={(e) => setWholesalePrice(e.target.value)}
+                placeholder="Empty = shop default discount"
+              />
+              {fieldErrors.wholesalePrice && <p className="text-xs font-medium text-destructive">{fieldErrors.wholesalePrice}</p>}
             </div>
           </div>
 

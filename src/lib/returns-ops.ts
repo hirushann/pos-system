@@ -13,6 +13,9 @@ import type { ServerActionResult } from '@/src/lib/sales-ops';
  * money on the day of the return; the sale itself stays as it was. Each returned line is
  * refunded at its price less its share of the sale's discount. Items can go back on the
  * shelf (restocked) or be written off as damaged.
+ *
+ * A credit sale's return is never paid out: it comes off what the customer owes
+ * (refund method 'credit'), which src/lib/customer-ops.ts subtracts from the balance.
  */
 
 const returnInputSchema = z.object({
@@ -26,7 +29,7 @@ const returnInputSchema = z.object({
       }),
     )
     .min(1, 'Choose at least one item to return'),
-  refundMethod: z.enum(['cash', 'card']),
+  refundMethod: z.enum(['cash', 'card', 'credit']),
   reason: z
     .string()
     .trim()
@@ -70,6 +73,14 @@ export async function executeCreateReturn(
       }
       if (sale.status === 'voided') {
         throw new Error('This sale was voided, so there is nothing left to return.');
+      }
+
+      if ((sale.paymentMethod === 'credit') !== (input.refundMethod === 'credit')) {
+        throw new Error(
+          sale.paymentMethod === 'credit'
+            ? 'This was a credit sale: the return comes off what the customer owes.'
+            : 'Only credit sales can be refunded to the customer account.',
+        );
       }
 
       const lines = await tx.select().from(saleItems).where(eq(saleItems.saleId, sale.id));
@@ -191,6 +202,7 @@ export async function executeCreateReturn(
       revalidatePath('/dashboard');
       revalidatePath('/reports');
       revalidatePath('/cash-up');
+      revalidatePath('/customers');
     } catch {
       // Ignored outside Next.js request scope
     }
@@ -208,7 +220,7 @@ export async function executeCreateReturn(
 export interface SaleReturnRecord {
   id: number;
   createdAt: Date;
-  refundMethod: 'cash' | 'card';
+  refundMethod: 'cash' | 'card' | 'credit';
   refundAmount: string;
   reason: string;
   createdByName: string;
@@ -253,7 +265,7 @@ export async function getSaleReturns(saleId: number): Promise<SaleReturnRecord[]
 
   return heads.map((h) => ({
     ...h,
-    refundMethod: h.refundMethod as 'cash' | 'card',
+    refundMethod: h.refundMethod as SaleReturnRecord['refundMethod'],
     createdByName: h.createdByName ?? 'Unknown',
     items: items
       .filter((i) => i.returnId === h.id)

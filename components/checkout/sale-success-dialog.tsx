@@ -20,8 +20,10 @@ interface SaleSuccessDialogProps {
     total: string;
     amountTendered?: string | null;
     changeGiven: string | null;
-    paymentMethod: 'cash' | 'card' | 'cheque';
+    paymentMethod: 'cash' | 'card' | 'cheque' | 'credit';
     chequeNumber?: string | null;
+    customerName?: string | null;
+    customerBalance?: string | null;
   } | null;
   onNewSale: () => void;
 }
@@ -99,6 +101,15 @@ export function SaleSuccessDialog({
             </div>
           )}
 
+          {saleData.paymentMethod === 'credit' && (
+            <div className="flex justify-between items-center text-sm text-muted-foreground">
+              <span>On credit to {saleData.customerName}. Now owes:</span>
+              <span className="font-mono text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
+                {formatLKR(saleData.customerBalance ?? '0')}
+              </span>
+            </div>
+          )}
+
           {saleData.paymentMethod === 'cash' && saleData.amountTendered && (
             <div className="flex justify-between items-center text-sm text-muted-foreground">
               <span>Cash Given:</span>
@@ -108,12 +119,14 @@ export function SaleSuccessDialog({
             </div>
           )}
 
-          <div className="border-t border-border/80 pt-3 flex justify-between items-baseline">
-            <span className="text-base font-semibold">Balance to Give Back:</span>
-            <span className="font-mono text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {saleData.changeGiven ? formatLKR(saleData.changeGiven) : 'Rs. 0.00'}
-            </span>
-          </div>
+          {saleData.paymentMethod !== 'credit' && (
+            <div className="border-t border-border/80 pt-3 flex justify-between items-baseline">
+              <span className="text-base font-semibold">Balance to Give Back:</span>
+              <span className="font-mono text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {saleData.changeGiven ? formatLKR(saleData.changeGiven) : 'Rs. 0.00'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Action Buttons */}

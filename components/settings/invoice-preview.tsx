@@ -41,6 +41,9 @@ const SAMPLE_SALE: SaleDetail = {
   customerName: 'Sample Customer',
   customerPhone: '0771234567',
   vehicleNo: 'CAB-1234',
+  customerId: null,
+  priceLevel: 'retail',
+  customerBalanceAfter: null,
   voidedAt: null,
   voidedById: null,
   voidedByName: null,
@@ -99,7 +102,7 @@ export function InvoicePreview({ shop, template, logoSrc }: InvoicePreviewProps)
               />
             ) : (
               <ReceiptView
-                data={{ sale: SAMPLE_SALE, items: SAMPLE_ITEMS, shop, cashierName: SAMPLE_SALE.cashierName }}
+                data={{ sale: { ...SAMPLE_SALE, priceLevel: 'retail' }, items: SAMPLE_ITEMS, shop, cashierName: SAMPLE_SALE.cashierName }}
                 template={template}
                 logoSrc={logoSrc}
                 preview

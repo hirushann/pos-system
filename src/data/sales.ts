@@ -1,20 +1,21 @@
 import { db } from '@/src/db';
 import { sales, saleItems, user } from '@/src/db/schema';
+import { getCustomerBalanceAfterSale } from '@/src/lib/customer-ops';
 import { eq, sql, and, desc, asc, inArray, count, gte, lte } from 'drizzle-orm';
 import { getColomboDateRange, getColomboDateString } from '@/src/lib/dates';
 import Decimal from 'decimal.js';
 
-export type PaymentMethodLabel = 'Cash' | 'Card' | 'Cheque';
+export type PaymentMethodLabel = 'Cash' | 'Card' | 'Cheque' | 'Credit';
 
 export function paymentMethodLabel(method: string): PaymentMethodLabel {
-  return method === 'card' ? 'Card' : method === 'cheque' ? 'Cheque' : 'Cash';
+  return method === 'card' ? 'Card' : method === 'cheque' ? 'Cheque' : method === 'credit' ? 'Credit' : 'Cash';
 }
 
 export interface SalesFilterParams {
   startDate?: string | null;
   endDate?: string | null;
   cashierId?: string | null;
-  paymentMethod?: 'all' | 'cash' | 'card' | 'cheque';
+  paymentMethod?: 'all' | 'cash' | 'card' | 'cheque' | 'credit';
   status?: 'all' | 'completed' | 'voided';
   search?: string | null;
   page?: number;
@@ -31,7 +32,7 @@ export interface SaleListItem {
   total: string;
   amountTendered: string | null;
   changeGiven: string | null;
-  paymentMethod: 'Cash' | 'Card' | 'Cheque';
+  paymentMethod: PaymentMethodLabel;
   cashierId: string;
   cashierName: string;
   customerName: string | null;
@@ -61,6 +62,8 @@ export interface SalesSummaryTotals {
   cardCount: number;
   chequeRevenue: string; // Excludes voided
   chequeCount: number;
+  creditRevenue: string; // Excludes voided; sold on account, not yet money in hand
+  creditCount: number;
 }
 
 export interface SaleDetailItem {
@@ -84,7 +87,7 @@ export interface SaleDetail {
   total: string;
   amountTendered: string | null;
   changeGiven: string | null;
-  paymentMethod: 'Cash' | 'Card' | 'Cheque';
+  paymentMethod: PaymentMethodLabel;
   chequeNumber: string | null;
   chequeBank: string | null;
   chequeDate: string | null;
@@ -94,6 +97,10 @@ export interface SaleDetail {
   customerName: string | null;
   customerPhone: string | null;
   vehicleNo: string | null;
+  customerId: number | null;
+  priceLevel: string;
+  /** Credit sales: what the customer owed right after this sale (for the printed bill). */
+  customerBalanceAfter: string | null;
   voidedAt: Date | null;
   voidedById: string | null;
   voidedByName: string | null;
@@ -136,7 +143,7 @@ function buildSalesWhereConditions(
   }
 
   // 3. Payment method filter
-  if (params.paymentMethod === 'cash' || params.paymentMethod === 'card' || params.paymentMethod === 'cheque') {
+  if (params.paymentMethod && ['cash', 'card', 'cheque', 'credit'].includes(params.paymentMethod)) {
     conditions.push(eq(sales.paymentMethod, params.paymentMethod));
   }
 
@@ -288,6 +295,8 @@ export async function getSalesSummaryTotals(
   let cashCount = 0;
   let cardCount = 0;
   let chequeCount = 0;
+  let creditRevenueDec = new Decimal(0);
+  let creditCount = 0;
 
   for (const row of rows) {
     if (row.status === 'completed') {
@@ -295,7 +304,10 @@ export async function getSalesSummaryTotals(
       const rowTotal = new Decimal(row.total);
       totalRevenueDec = totalRevenueDec.plus(rowTotal);
 
-      if (row.paymentMethod === 'cheque') {
+      if (row.paymentMethod === 'credit') {
+        creditCount++;
+        creditRevenueDec = creditRevenueDec.plus(rowTotal);
+      } else if (row.paymentMethod === 'cheque') {
         chequeCount++;
         chequeRevenueDec = chequeRevenueDec.plus(rowTotal);
       } else if (row.paymentMethod === 'cash') {
@@ -321,6 +333,8 @@ export async function getSalesSummaryTotals(
     cardCount,
     chequeRevenue: chequeRevenueDec.toFixed(2),
     chequeCount,
+    creditRevenue: creditRevenueDec.toFixed(2),
+    creditCount,
   };
 }
 
@@ -352,6 +366,8 @@ export async function getSaleDetail(
       customerName: sales.customerName,
       customerPhone: sales.customerPhone,
       vehicleNo: sales.vehicleNo,
+      customerId: sales.customerId,
+      priceLevel: sales.priceLevel,
       cashierId: sales.cashierId,
       voidedAt: sales.voidedAt,
       voidedBy: sales.voidedBy,
@@ -430,6 +446,12 @@ export async function getSaleDetail(
     customerName: saleRow.customerName,
     customerPhone: saleRow.customerPhone,
     vehicleNo: saleRow.vehicleNo,
+    customerId: saleRow.customerId,
+    priceLevel: saleRow.priceLevel,
+    customerBalanceAfter:
+      saleRow.paymentMethod === 'credit' && saleRow.customerId !== null
+        ? await getCustomerBalanceAfterSale(saleRow.customerId, saleRow.id, saleRow.createdAt)
+        : null,
     voidedAt: saleRow.voidedAt,
     voidedById: saleRow.voidedBy,
     voidedByName,

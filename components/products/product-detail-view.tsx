@@ -78,6 +78,13 @@ export function ProductDetailView({ product, isOwner }: ProductDetailViewProps) 
               <p className="mt-1 font-mono text-xl font-bold text-foreground">
                 {formatLKR(product.price)}
               </p>
+              {(product.garagePrice || product.wholesalePrice) && (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {product.garagePrice && <>Garage {formatLKR(product.garagePrice)}</>}
+                  {product.garagePrice && product.wholesalePrice && ' · '}
+                  {product.wholesalePrice && <>Wholesale {formatLKR(product.wholesalePrice)}</>}
+                </p>
+              )}
             </div>
 
             {isOwner && product.costPrice && (

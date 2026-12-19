@@ -20,6 +20,9 @@ export interface CheckoutPartItem {
   binLocation: string | null;
   unit: string;
   price: string;
+  /** Own garage / wholesale prices (null = retail less the shop's default %). */
+  garagePrice: string | null;
+  wholesalePrice: string | null;
   stockQty: number;
   alternateNumbers: string[];
 }
@@ -40,6 +43,8 @@ export interface CheckoutInitialData {
     phone: string | null;
     cashierMaxDiscountPct: string;
     receiptFooter: string | null;
+    garageDiscountPct: string;
+    wholesaleDiscountPct: string;
   };
   vehicleMakes: VehicleMakeOption[];
   initialProducts: CheckoutPartItem[];
@@ -58,6 +63,8 @@ export async function getCheckoutInitialData(): Promise<CheckoutInitialData> {
       phone: settings.phone,
       cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
       receiptFooter: settings.receiptFooter,
+      garageDiscountPct: settings.garageDiscountPct,
+      wholesaleDiscountPct: settings.wholesaleDiscountPct,
     })
     .from(settings)
     .where(eq(settings.id, 1));
@@ -98,6 +105,8 @@ export async function getCheckoutInitialData(): Promise<CheckoutInitialData> {
       phone: DEFAULT_SHOP.phone,
       cashierMaxDiscountPct: DEFAULT_SHOP.cashierMaxDiscountPct,
       receiptFooter: DEFAULT_SHOP.receiptFooter,
+      garageDiscountPct: '0.00',
+      wholesaleDiscountPct: '0.00',
     },
     vehicleMakes: makeOptions,
     initialProducts,
@@ -114,7 +123,8 @@ export interface SearchCheckoutPartsParams {
 
 /**
  * Searches active products for the POS terminal by part number, alternate numbers,
- * SKU, or name, optionally narrowed by vehicle make, model, and year fitments.
+ * SKU, name, brand or rack/bin location, optionally narrowed by vehicle make, model,
+ * and year fitments.
  */
 export async function searchCheckoutParts(
   params: SearchCheckoutPartsParams,
@@ -124,11 +134,11 @@ export async function searchCheckoutParts(
 
   const rawQuery = params.query?.trim();
 
-  // Search filter across part number, SKU, name, or alternate numbers
+  // Search filter across part number, SKU, name, brand, rack/bin, or alternate numbers
   if (rawQuery && rawQuery.length > 0) {
     const pattern = `%${rawQuery.toLowerCase()}%`;
     conditions.push(
-      sql`(${products.name} LIKE ${pattern} OR ${products.sku} LIKE ${pattern} OR ${products.partNumber} LIKE ${pattern} OR EXISTS (
+      sql`(${products.name} LIKE ${pattern} OR ${products.sku} LIKE ${pattern} OR ${products.partNumber} LIKE ${pattern} OR ${brands.name} LIKE ${pattern} OR ${products.binLocation} LIKE ${pattern} OR EXISTS (
         SELECT 1 FROM ${productPartNumbers}
         WHERE ${productPartNumbers.productId} = ${products.id}
         AND ${productPartNumbers.partNumber} LIKE ${pattern}
@@ -196,6 +206,8 @@ export async function searchCheckoutParts(
       binLocation: products.binLocation,
       unit: products.unit,
       price: products.price,
+      garagePrice: products.garagePrice,
+      wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
     })
     .from(products)

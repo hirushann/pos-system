@@ -276,6 +276,7 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
   const cash = sum(dailySales.map((r) => r.cash));
   const card = sum(dailySales.map((r) => r.card));
   const cheque = sum(dailySales.map((r) => r.cheque));
+  const credit = sum(dailySales.map((r) => r.credit));
   const average = orders > 0 ? revenue.dividedBy(orders) : new Decimal(0);
 
   const trendTotal = data.revenue.reduce((n, d) => n + d.revenue, 0);
@@ -376,13 +377,14 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
           emptyText="No sales in this period."
           rows={data.cashiers}
           columns={[
-            { header: 'Cashier', width: '22%', bold: true, value: (r) => truncate(t(r.cashierName || r.cashierEmail), 22) },
-            { header: 'Sales', width: '8%', align: 'right', value: (r) => String(r.salesCount) },
-            { header: 'Revenue (Rs.)', width: '16%', align: 'right', value: (r) => formatAmount(r.totalRevenue) },
-            { header: 'Cash (Rs.)', width: '14%', align: 'right', value: (r) => formatAmount(r.cashRevenue) },
-            { header: 'Card (Rs.)', width: '14%', align: 'right', value: (r) => formatAmount(r.cardRevenue) },
-            { header: 'Cheque (Rs.)', width: '14%', align: 'right', value: (r) => formatAmount(r.chequeRevenue) },
-            { header: 'Profit (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.grossProfit) },
+            { header: 'Cashier', width: '20%', bold: true, value: (r) => truncate(t(r.cashierName || r.cashierEmail), 20) },
+            { header: 'Sales', width: '7%', align: 'right', value: (r) => String(r.salesCount) },
+            { header: 'Revenue (Rs.)', width: '14%', align: 'right', value: (r) => formatAmount(r.totalRevenue) },
+            { header: 'Cash (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cashRevenue) },
+            { header: 'Card (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cardRevenue) },
+            { header: 'Cheque (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.chequeRevenue) },
+            { header: 'Credit (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.creditRevenue) },
+            { header: 'Profit (Rs.)', width: '11%', align: 'right', value: (r) => formatAmount(r.grossProfit) },
           ]}
         />
 
@@ -391,17 +393,18 @@ export function ReportPdf({ data }: { data: ReportPdfData }) {
         <DataTable
           emptyText="No sales in this period."
           rows={dailySales}
-          footer={['Total', String(orders), formatAmount(revenue), formatAmount(discount), formatAmount(refunds), formatAmount(profit), formatAmount(cash), formatAmount(card), formatAmount(cheque)]}
+          footer={['Total', String(orders), formatAmount(revenue), formatAmount(discount), formatAmount(refunds), formatAmount(profit), formatAmount(cash), formatAmount(card), formatAmount(cheque), formatAmount(credit)]}
           columns={[
-            { header: 'Date', width: '13%', bold: true, value: (r) => r.saleDate },
-            { header: 'Sales', width: '6%', align: 'right', value: (r) => String(r.salesCount) },
-            { header: 'Net rev. (Rs.)', width: '13%', align: 'right', value: (r) => formatAmount(r.revenue) },
-            { header: 'Disc. (Rs.)', width: '10%', align: 'right', value: (r) => formatAmount(r.discount) },
-            { header: 'Refunds (Rs.)', width: '10%', align: 'right', value: (r) => formatAmount(r.refunds) },
-            { header: 'Profit (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.profit) },
-            { header: 'Cash (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cash) },
-            { header: 'Card (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.card) },
-            { header: 'Cheque (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.cheque) },
+            { header: 'Date', width: '11%', bold: true, value: (r) => r.saleDate },
+            { header: 'Sales', width: '5%', align: 'right', value: (r) => String(r.salesCount) },
+            { header: 'Net rev. (Rs.)', width: '12%', align: 'right', value: (r) => formatAmount(r.revenue) },
+            { header: 'Disc. (Rs.)', width: '9%', align: 'right', value: (r) => formatAmount(r.discount) },
+            { header: 'Refunds (Rs.)', width: '9%', align: 'right', value: (r) => formatAmount(r.refunds) },
+            { header: 'Profit (Rs.)', width: '11%', align: 'right', value: (r) => formatAmount(r.profit) },
+            { header: 'Cash (Rs.)', width: '11%', align: 'right', value: (r) => formatAmount(r.cash) },
+            { header: 'Card (Rs.)', width: '10%', align: 'right', value: (r) => formatAmount(r.card) },
+            { header: 'Cheque (Rs.)', width: '11%', align: 'right', value: (r) => formatAmount(r.cheque) },
+            { header: 'Credit (Rs.)', width: '11%', align: 'right', value: (r) => formatAmount(r.credit) },
           ]}
         />
 

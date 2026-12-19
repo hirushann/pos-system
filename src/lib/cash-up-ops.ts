@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import Decimal from 'decimal.js';
 import { z } from 'zod';
 import { db } from '@/src/db';
-import { cashUps, saleReturns, sales } from '@/src/db/schema';
+import { cashUps, customerPayments, saleReturns, sales } from '@/src/db/schema';
 import { user } from '@/src/db/auth-schema';
 import { requireUser } from '@/src/lib/auth-guards';
 import { getColomboDateString, getColomboDayRange } from '@/src/lib/dates';
@@ -12,7 +12,7 @@ import { getDbErrorKind } from '@/src/lib/db-errors';
 
 /*
  * End-of-day cash-up for the shop's single shared drawer, one per Colombo calendar day:
- *   expected cash = opening float + cash sales - cash refunds
+ *   expected cash = opening float + cash sales + cash paid in by credit customers - cash refunds
  * then the counted cash and the difference (negative = short, positive = over).
  * Voided sales are left out (their money went back). Figures are saved as they were at
  * closing; anything sold afterwards shows up as "since closing" on the page.
@@ -27,6 +27,7 @@ export interface CashUpRecord {
   cashSales: string;
   cashSalesCount: number;
   cashRefunds: string;
+  cashReceived: string;
   expectedCash: string;
   countedCash: string;
   difference: string;
@@ -42,6 +43,8 @@ export interface DayCashFigures {
   cardSales: string;
   chequeSales: string;
   cardRefunds: string;
+  /** Cash credit customers paid towards what they owe. */
+  cashReceived: string;
 }
 
 export interface CashUpSummary {
@@ -75,6 +78,17 @@ export async function getDayCashFigures(date: string, executor: Executor = db): 
     .from(saleReturns)
     .where(and(gte(saleReturns.createdAt, startUtc), lte(saleReturns.createdAt, endUtc)));
 
+  const [receivedRow] = await executor
+    .select({ cash: sql<string>`COALESCE(SUM(${customerPayments.amount}), 0)` })
+    .from(customerPayments)
+    .where(
+      and(
+        eq(customerPayments.method, 'cash'),
+        gte(customerPayments.createdAt, startUtc),
+        lte(customerPayments.createdAt, endUtc),
+      ),
+    );
+
   const money = (v: string | number | undefined) => new Decimal(v ?? 0).toFixed(2);
   return {
     cashSales: money(saleRow?.cash),
@@ -83,6 +97,7 @@ export async function getDayCashFigures(date: string, executor: Executor = db): 
     chequeSales: money(saleRow?.cheque),
     cashRefunds: money(refundRow?.cash),
     cardRefunds: money(refundRow?.card),
+    cashReceived: money(receivedRow?.cash),
   };
 }
 
@@ -93,6 +108,7 @@ const recordColumns = {
   cashSales: cashUps.cashSales,
   cashSalesCount: cashUps.cashSalesCount,
   cashRefunds: cashUps.cashRefunds,
+  cashReceived: cashUps.cashReceived,
   expectedCash: cashUps.expectedCash,
   countedCash: cashUps.countedCash,
   difference: cashUps.difference,
@@ -180,13 +196,14 @@ export async function executeCloseCashUp(
 
       const figures = await getDayCashFigures(date, tx);
       const float = new Decimal(input.openingFloat);
-      const expected = float.plus(figures.cashSales).minus(figures.cashRefunds);
+      const expected = float.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds);
       const counted = new Decimal(input.countedCash);
       const values = {
         openingFloat: float.toFixed(2),
         cashSales: figures.cashSales,
         cashSalesCount: figures.cashSalesCount,
         cashRefunds: figures.cashRefunds,
+        cashReceived: figures.cashReceived,
         expectedCash: expected.toFixed(2),
         countedCash: counted.toFixed(2),
         difference: counted.minus(expected).toFixed(2),

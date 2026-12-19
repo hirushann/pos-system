@@ -19,12 +19,18 @@ import {
 import { formatLKR } from '@/src/lib/money';
 import Decimal from 'decimal.js';
 import type { DiscountState } from './discount-dialog';
+import type { PriceLevel } from '@/src/lib/price-levels';
+import { PriceLevelBadge } from './customer-picker';
 
 export interface CartLineItem {
   productId: number;
   name: string;
   partNumber: string;
   unitPrice: string;
+  /** Kept so the line can be re-priced when the customer (and so the price level) changes. */
+  retailPrice?: string;
+  garagePrice?: string | null;
+  wholesalePrice?: string | null;
   stockQty: number;
   quantity: number;
   unit: string;
@@ -50,6 +56,12 @@ interface CheckoutCartPanelProps {
   total: Decimal;
   onOpenDiscount: () => void;
   onOpenPayment: () => void;
+  priceLevel: PriceLevel;
+  /** Registered-customer picker. */
+  customerSlot: React.ReactNode;
+  /** Owner's Retail / Garage / Wholesale switch for walk-in sales; null when not offered. */
+  levelSlot?: React.ReactNode;
+  hasCustomer: boolean;
 }
 
 export function CheckoutCartPanel({
@@ -65,10 +77,15 @@ export function CheckoutCartPanel({
   total,
   onOpenDiscount,
   onOpenPayment,
+  priceLevel,
+  customerSlot,
+  levelSlot = null,
+  hasCustomer,
 }: CheckoutCartPanelProps) {
   const [showCustomerFields, setShowCustomerFields] = React.useState(false);
 
   const hasCustomerData =
+    hasCustomer ||
     customerInfo.name.trim() !== '' ||
     customerInfo.phone.trim() !== '' ||
     customerInfo.vehicleNo.trim() !== '';
@@ -77,20 +94,21 @@ export function CheckoutCartPanel({
     <div className="flex h-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs">
       {/* Cart Top Bar */}
       <div className="border-b bg-card/60 p-3 sm:p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <ShoppingCart className="h-4 w-4" />
             </div>
             <div>
               <h2 className="font-bold text-sm sm:text-base leading-tight">Current Cart</h2>
-              <span className="text-xs text-muted-foreground">
+              <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 {items.length} {items.length === 1 ? 'line item' : 'line items'}
+                <PriceLevelBadge level={priceLevel} />
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {items.length > 0 && (
               <Button
                 type="button"
@@ -124,12 +142,15 @@ export function CheckoutCartPanel({
           </div>
         </div>
 
+        {levelSlot && <div className="mt-3">{levelSlot}</div>}
+
         {/* Optional Customer Information Accordion */}
         {showCustomerFields && (
           <div className="mt-3 rounded-lg border bg-muted/40 p-3 space-y-2 animate-in fade-in-50">
             <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
               Customer Details (Optional)
             </span>
+            {customerSlot}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div className="relative">
                 <User className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />

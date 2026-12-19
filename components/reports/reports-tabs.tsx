@@ -119,6 +119,7 @@ export function ReportsTabs({
                       <TableHead className="text-right">Cash</TableHead>
                       <TableHead className="text-right">Card</TableHead>
                       <TableHead className="text-right">Cheque</TableHead>
+                      <TableHead className="text-right">Credit</TableHead>
                       <TableHead className="text-right">Discount</TableHead>
                       <TableHead className="text-right">Refunds</TableHead>
                       <TableHead className="text-right">Gross Profit</TableHead>
@@ -151,6 +152,9 @@ export function ReportsTabs({
                             <Landmark className="h-3 w-3 text-sky-600" />
                             {formatLKR(row.cheque)}
                           </span>
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
+                          {formatLKR(row.credit)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums text-amber-600 dark:text-amber-400">
                           {formatLKR(row.discount)}

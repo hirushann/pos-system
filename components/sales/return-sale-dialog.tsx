@@ -36,7 +36,9 @@ type LineState = { qty: string; restock: boolean };
 export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: ReturnSaleDialogProps) {
   const router = useRouter();
   const [lines, setLines] = React.useState<Record<number, LineState>>({});
-  const [refundMethod, setRefundMethod] = React.useState<'cash' | 'card'>('cash');
+  type RefundMethod = 'cash' | 'card' | 'credit';
+  const isCreditSale = sale.paymentMethod === 'Credit';
+  const [refundMethod, setRefundMethod] = React.useState<RefundMethod>('cash');
   const [reason, setReason] = React.useState('');
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -45,7 +47,8 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
     if (!open) return;
     const timer = setTimeout(() => {
       setLines({});
-      setRefundMethod(sale.paymentMethod === 'Card' ? 'card' : 'cash');
+      // A credit sale's return always comes off what the customer owes
+      setRefundMethod(sale.paymentMethod === 'Credit' ? 'credit' : sale.paymentMethod === 'Card' ? 'card' : 'cash');
       setReason('');
       setError(null);
     }, 0);
@@ -87,7 +90,11 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
         setError(res.error || 'Failed to record the return.');
         return;
       }
-      toast.success(`Return recorded. Refund ${formatLKR(res.data!.refundAmount)} by ${refundMethod}.`);
+      toast.success(
+        refundMethod === 'credit'
+          ? `Return recorded. ${formatLKR(res.data!.refundAmount)} taken off the customer's balance.`
+          : `Return recorded. Refund ${formatLKR(res.data!.refundAmount)} by ${refundMethod}.`,
+      );
       onOpenChange(false);
       router.refresh();
     } catch (err: unknown) {
@@ -174,18 +181,24 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Refund by</Label>
-              <RadioGroup
-                value={refundMethod}
-                onValueChange={(v) => setRefundMethod(v as 'cash' | 'card')}
-                className="flex gap-4"
-              >
-                <Label className="flex items-center gap-2 text-xs font-normal">
-                  <RadioGroupItem value="cash" /> Cash from the drawer
-                </Label>
-                <Label className="flex items-center gap-2 text-xs font-normal">
-                  <RadioGroupItem value="card" /> Card reversal
-                </Label>
-              </RadioGroup>
+              {isCreditSale ? (
+                <p className="text-xs text-muted-foreground">
+                  Credit sale: the refund comes off what the customer owes. No money is paid out.
+                </p>
+              ) : (
+                <RadioGroup
+                  value={refundMethod}
+                  onValueChange={(v) => setRefundMethod(v as RefundMethod)}
+                  className="flex gap-4"
+                >
+                  <Label className="flex items-center gap-2 text-xs font-normal">
+                    <RadioGroupItem value="cash" /> Cash from the drawer
+                  </Label>
+                  <Label className="flex items-center gap-2 text-xs font-normal">
+                    <RadioGroupItem value="card" /> Card reversal
+                  </Label>
+                </RadioGroup>
+              )}
             </div>
             <div className="rounded-lg bg-muted/40 p-3 text-right">
               <div className="text-[11px] text-muted-foreground">Refund (approx.)</div>

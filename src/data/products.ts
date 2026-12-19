@@ -50,6 +50,9 @@ export interface ProductListItem {
   unit: string;
   binLocation: string | null;
   price: string;
+  /** Own garage / wholesale price; null = the shop's default % off retail. */
+  garagePrice: string | null;
+  wholesalePrice: string | null;
   costPrice?: string | null; // Omitted / undefined for cashier
   marginPct?: string | null; // Omitted / undefined for cashier
   stockQty: number;
@@ -93,7 +96,7 @@ export async function getPaginatedProducts(
 
   const conditions = [];
 
-  // 1. Search across name, sku, part_number, alternate part numbers, and barcodes
+  // 1. Search across name, sku, part_number, alternate part numbers, barcodes, brand and rack/bin
   if (params.search && params.search.trim().length > 0) {
     const rawSearch = params.search.trim();
     const pattern = `%${rawSearch.toLowerCase()}%`;
@@ -106,6 +109,10 @@ export async function getPaginatedProducts(
         SELECT 1 FROM ${productBarcodes}
         WHERE ${productBarcodes.productId} = ${products.id}
         AND ${productBarcodes.code} = ${rawSearch}
+      ) OR ${products.binLocation} LIKE ${pattern} OR EXISTS (
+        SELECT 1 FROM ${brands}
+        WHERE ${brands.id} = ${products.brandId}
+        AND ${brands.name} LIKE ${pattern}
       ))`,
     );
   }
@@ -186,6 +193,8 @@ export async function getPaginatedProducts(
       unit: products.unit,
       binLocation: products.binLocation,
       price: products.price,
+      garagePrice: products.garagePrice,
+      wholesalePrice: products.wholesalePrice,
       costPrice: products.costPrice,
       stockQty: products.stockQty,
       reorderLevel: products.reorderLevel,
@@ -335,6 +344,8 @@ export async function getPaginatedProducts(
       unit: r.unit,
       binLocation: r.binLocation,
       price: r.price,
+      garagePrice: r.garagePrice,
+      wholesalePrice: r.wholesalePrice,
       costPrice,
       marginPct,
       stockQty: r.stockQty,
@@ -404,6 +415,8 @@ export async function getProductById(
       unit: products.unit,
       binLocation: products.binLocation,
       price: products.price,
+      garagePrice: products.garagePrice,
+      wholesalePrice: products.wholesalePrice,
       costPrice: products.costPrice,
       stockQty: products.stockQty,
       reorderLevel: products.reorderLevel,
@@ -493,6 +506,8 @@ export async function getProductById(
     unit: row.unit,
     binLocation: row.binLocation,
     price: row.price,
+    garagePrice: row.garagePrice,
+    wholesalePrice: row.wholesalePrice,
     costPrice,
     marginPct,
     stockQty: row.stockQty,

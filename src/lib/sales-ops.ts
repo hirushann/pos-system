@@ -17,7 +17,10 @@ import {
   settings,
   receiptCounters,
   user,
+  customers,
 } from '@/src/db/schema';
+import { priceForLevel, type PriceLevel } from '@/src/lib/price-levels';
+import { getCustomerBalance, getCustomerBalanceAfterSale } from '@/src/lib/customer-ops';
 import { requireUser, assertOwner } from '@/src/lib/auth-guards';
 import { getColomboDateString } from '@/src/lib/dates';
 import { searchCheckoutParts, type CheckoutPartItem } from '@/src/data/checkout';
@@ -49,7 +52,11 @@ const saleItemInputSchema = z.object({
 
 const completeSaleInputSchema = z.object({
   items: z.array(saleItemInputSchema).min(1, 'Cart cannot be empty'),
-  paymentMethod: z.enum(['cash', 'card', 'cheque']),
+  paymentMethod: z.enum(['cash', 'card', 'cheque', 'credit']),
+  /** Registered customer: sets the price level, and is required for a credit sale. */
+  customerId: z.number().int().positive().optional().nullable(),
+  /** Walk-in sale (no customer) at garage / wholesale prices. Owner only; a picked customer's level wins. */
+  priceLevel: z.enum(['retail', 'garage', 'wholesale']).optional().nullable(),
   amountTendered: z.string().trim().optional().nullable(),
   chequeNumber: z.string().trim().max(64).optional().nullable(),
   chequeBank: z.string().trim().max(255).optional().nullable(),
@@ -86,8 +93,12 @@ export interface CompleteSaleResultData {
   discount: string;
   changeGiven: string | null;
   amountTendered: string | null;
-  paymentMethod: 'cash' | 'card' | 'cheque';
+  paymentMethod: 'cash' | 'card' | 'cheque' | 'credit';
   chequeNumber: string | null;
+  priceLevel: PriceLevel;
+  customerName: string | null;
+  /** What the customer owes after this sale (credit sales only). */
+  customerBalance: string | null;
   /** True when this cart had already been recorded (the earlier request's answer was lost). */
   alreadyRecorded?: boolean;
 }
@@ -108,13 +119,21 @@ async function findSaleByClientId(
       amountTendered: sales.amountTendered,
       paymentMethod: sales.paymentMethod,
       chequeNumber: sales.chequeNumber,
+      priceLevel: sales.priceLevel,
+      customerName: sales.customerName,
+      customerId: sales.customerId,
     })
     .from(sales)
     .where(and(eq(sales.clientSaleId, clientSaleId), eq(sales.cashierId, cashierId)));
   if (!row) return null;
+  const { customerId, ...rest } = row;
+  const customerBalance =
+    row.paymentMethod === 'credit' && customerId !== null ? (await getCustomerBalance(customerId)).toFixed(2) : null;
   return {
-    ...row,
+    ...rest,
     paymentMethod: row.paymentMethod as CompleteSaleResultData['paymentMethod'],
+    priceLevel: row.priceLevel as PriceLevel,
+    customerBalance,
     alreadyRecorded: true,
   };
 }
@@ -178,6 +197,14 @@ export async function executeCompleteSale(
     if (existing) return { success: true, data: existing };
   }
 
+  if (input.paymentMethod === 'credit' && !input.customerId) {
+    return { success: false, error: 'Choose a registered customer to sell on credit.' };
+  }
+  const walkInLevel = !input.customerId && input.priceLevel && input.priceLevel !== 'retail' ? input.priceLevel : null;
+  if (walkInLevel && user.role !== 'owner') {
+    return { success: false, error: 'Only the owner can sell at garage or wholesale prices without picking a customer.' };
+  }
+
   try {
     const saleResult = await db.transaction(async (tx) => {
       // 2. Lock product rows with SELECT ... FOR UPDATE in ascending id order
@@ -194,6 +221,28 @@ export async function executeCompleteSale(
         .for('update');
 
       const productMap = new Map(lockedProducts.map((p) => [p.id, p]));
+
+      // Customer (locked so concurrent credit sales can't both slip under the limit)
+      const [customer] = input.customerId
+        ? await tx.select().from(customers).where(eq(customers.id, input.customerId)).for('update')
+        : [];
+      if (input.customerId && (!customer || !customer.isActive)) {
+        throw new Error('That customer was not found or is no longer active.');
+      }
+      const priceLevel = (customer?.priceLevel ?? walkInLevel ?? 'retail') as PriceLevel;
+
+      const [shopSettings] = await tx
+        .select({
+          cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
+          garageDiscountPct: settings.garageDiscountPct,
+          wholesaleDiscountPct: settings.wholesaleDiscountPct,
+        })
+        .from(settings)
+        .where(eq(settings.id, 1));
+      const levelDefaults = {
+        garageDiscountPct: shopSettings?.garageDiscountPct ?? '0',
+        wholesaleDiscountPct: shopSettings?.wholesaleDiscountPct ?? '0',
+      };
 
       // Verify each requested product exists and is active
       for (const item of input.items) {
@@ -218,7 +267,8 @@ export async function executeCompleteSale(
       let subtotalDec = new Decimal(0);
       const computedLineItems = input.items.map((item) => {
         const prod = productMap.get(item.productId)!;
-        const unitPriceDec = new Decimal(prod.price);
+        // The price for this sale's level, always from the database (never the browser)
+        const unitPriceDec = new Decimal(priceForLevel(prod, priceLevel, levelDefaults));
         const lineTotalDec = unitPriceDec.times(item.quantity);
         subtotalDec = subtotalDec.plus(lineTotalDec);
 
@@ -227,20 +277,13 @@ export async function executeCompleteSale(
           productName: prod.name,
           partNumber: prod.partNumber,
           quantity: item.quantity,
-          unitPrice: prod.price,
+          unitPrice: unitPriceDec.toFixed(2),
           unitCost: prod.costPrice,
           lineTotal: lineTotalDec.toFixed(2),
         };
       });
 
-      // 4. Compute discount and enforce cashier limits
-      const [shopSettings] = await tx
-        .select({
-          cashierMaxDiscountPct: settings.cashierMaxDiscountPct,
-        })
-        .from(settings)
-        .where(eq(settings.id, 1));
-
+      // 4. Compute discount and enforce cashier limits (on top of the level's prices)
       const maxCashierPct = shopSettings?.cashierMaxDiscountPct
         ? new Decimal(shopSettings.cashierMaxDiscountPct)
         : new Decimal('5.00');
@@ -308,7 +351,7 @@ export async function executeCompleteSale(
         amountTenderedStr = tenderedDec.toFixed(2);
         changeGivenStr = changeDec.toFixed(2);
       } else {
-        // Card or cheque payment: the exact total is paid, so nothing is tendered or given back
+        // Card, cheque or credit: the exact total is paid (or owed), so nothing is tendered or given back
         amountTenderedStr = null;
         changeGivenStr = null;
       }
@@ -319,6 +362,22 @@ export async function executeCompleteSale(
         if (!chequeNumber) {
           throw new Error('Enter the cheque number for a cheque payment.');
         }
+      }
+
+      // 5b. Credit: the customer's balance after this sale must stay within their limit
+      let customerBalance: string | null = null;
+      if (input.paymentMethod === 'credit') {
+        const owed = await getCustomerBalance(customer.id, tx);
+        const owedAfter = owed.plus(totalDec);
+        if (customer.creditLimit !== null && owedAfter.greaterThan(customer.creditLimit)) {
+          const room = Decimal.max(new Decimal(customer.creditLimit).minus(owed), 0);
+          throw new Error(
+            new Decimal(customer.creditLimit).isZero()
+              ? `${customer.name} is not allowed credit. Ask the owner to set a credit limit.`
+              : `Over ${customer.name}'s credit limit of Rs. ${new Decimal(customer.creditLimit).toFixed(2)}. They owe Rs. ${owed.toFixed(2)}, so at most Rs. ${room.toFixed(2)} more can go on credit.`,
+          );
+        }
+        customerBalance = owedAfter.toFixed(2);
       }
 
       // 6. Generate gap-free receipt number for current year in Asia/Colombo
@@ -360,9 +419,11 @@ export async function executeCompleteSale(
           chequeBank: input.paymentMethod === 'cheque' ? input.chequeBank?.trim() || null : null,
           chequeDate: input.paymentMethod === 'cheque' ? input.chequeDate || null : null,
           chequeStatus: input.paymentMethod === 'cheque' ? 'pending' : null,
-          customerName: input.customerName || null,
-          customerPhone: input.customerPhone || null,
+          customerName: input.customerName || customer?.name || null,
+          customerPhone: input.customerPhone || customer?.phone || null,
           vehicleNo: input.vehicleNo || null,
+          customerId: customer?.id ?? null,
+          priceLevel,
         })
         .$returningId();
 
@@ -411,6 +472,9 @@ export async function executeCompleteSale(
         amountTendered: amountTenderedStr,
         paymentMethod: input.paymentMethod,
         chequeNumber,
+        priceLevel,
+        customerName: input.customerName || customer?.name || null,
+        customerBalance,
       };
     });
 
@@ -461,6 +525,9 @@ export interface ReceiptData {
     customerName: string | null;
     customerPhone: string | null;
     vehicleNo: string | null;
+    priceLevel: PriceLevel;
+    /** Credit sales: what the customer owed right after this sale. */
+    customerBalanceAfter: string | null;
   };
   cashierName: string;
   items: Array<{
@@ -504,8 +571,13 @@ export async function executeGetSaleReceiptData(saleId: number): Promise<Receipt
       customerPhone: sales.customerPhone,
       vehicleNo: sales.vehicleNo,
       cashierId: sales.cashierId,
+      customerId: sales.customerId,
+      priceLevel: sales.priceLevel,
+      registeredName: customers.name,
+      registeredPhone: customers.phone,
     })
     .from(sales)
+    .leftJoin(customers, eq(customers.id, sales.customerId))
     .where(eq(sales.id, saleId));
 
   if (!sale) return null;
@@ -556,9 +628,15 @@ export async function executeGetSaleReceiptData(saleId: number): Promise<Receipt
       changeGiven: sale.changeGiven,
       paymentMethod: sale.paymentMethod,
       chequeNumber: sale.chequeNumber,
-      customerName: sale.customerName,
-      customerPhone: sale.customerPhone,
+      // A registered customer's name and mobile come from their record
+      customerName: sale.registeredName ?? sale.customerName,
+      customerPhone: sale.registeredPhone ?? sale.customerPhone,
       vehicleNo: sale.vehicleNo,
+      priceLevel: sale.priceLevel as PriceLevel,
+      customerBalanceAfter:
+        sale.paymentMethod === 'credit' && sale.customerId !== null
+          ? await getCustomerBalanceAfterSale(sale.customerId, sale.id, sale.createdAt)
+          : null,
     },
     cashierName: cashierRow?.name || 'Cashier',
     items,
@@ -869,6 +947,8 @@ export interface BarcodeLookupResult {
     binLocation: string | null;
     unit: string;
     price: string;
+    garagePrice: string | null;
+    wholesalePrice: string | null;
     stockQty: number;
     isActive: boolean;
   };
@@ -920,6 +1000,8 @@ export async function executeLookupBarcode(
       binLocation: products.binLocation,
       unit: products.unit,
       price: products.price,
+      garagePrice: products.garagePrice,
+      wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
       isActive: products.isActive,
     })
@@ -970,6 +1052,8 @@ export async function executeLookupBarcode(
         binLocation: row.binLocation,
         unit: row.unit,
         price: row.price,
+        garagePrice: row.garagePrice,
+        wholesalePrice: row.wholesalePrice,
         stockQty: row.stockQty,
         isActive: row.isActive,
       },

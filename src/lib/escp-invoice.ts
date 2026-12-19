@@ -239,7 +239,12 @@ function buildTrailer(sale: SaleDetail, shop: ShopProfile, cols: number): Line[]
   const money = (label: string, amount: string): Line =>
     plain(`${padEnd(label, rightW - 14)}${padStart(amount, 14)}`);
 
-  const left: string[] = [`Payment : ${sale.paymentMethod.toUpperCase()}`];
+  const left: string[] = [
+    `Payment : ${sale.paymentMethod.toUpperCase()}${sale.priceLevel && sale.priceLevel !== 'retail' ? ` (${sale.priceLevel.toUpperCase()} PRICES)` : ''}`,
+  ];
+  if (sale.paymentMethod === 'Credit' && sale.customerBalanceAfter != null) {
+    left.push(`Balance due: Rs. ${formatAmount(sale.customerBalanceAfter)}`);
+  }
   if (sale.paymentMethod === 'Cheque' && sale.chequeNumber) {
     left.push(`Cheque No: ${toAscii(sale.chequeNumber)}${sale.chequeBank ? ` (${toAscii(sale.chequeBank)})` : ''}`);
   }

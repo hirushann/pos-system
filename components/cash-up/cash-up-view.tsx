@@ -59,12 +59,13 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
   const showForm = !closed || recounting;
   const floatDec = toDec(openingFloat);
   const countedDec = toDec(countedCash);
-  const expected = floatDec ? floatDec.plus(figures.cashSales).minus(figures.cashRefunds) : null;
+  const expected = floatDec ? floatDec.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds) : null;
 
   // Money that moved after the day was closed (a late sale or refund)
   const lateSales = closed ? new Decimal(figures.cashSales).minus(closed.cashSales) : new Decimal(0);
   const lateRefunds = closed ? new Decimal(figures.cashRefunds).minus(closed.cashRefunds) : new Decimal(0);
-  const changedSinceClose = !lateSales.isZero() || !lateRefunds.isZero();
+  const lateReceived = closed ? new Decimal(figures.cashReceived).minus(closed.cashReceived) : new Decimal(0);
+  const changedSinceClose = !lateSales.isZero() || !lateRefunds.isZero() || !lateReceived.isZero();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,6 +111,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
           </CardHeader>
           <CardContent className="space-y-2">
             <Row label={`Cash sales (${figures.cashSalesCount})`} value={formatLKR(figures.cashSales)} />
+            <Row label="Cash from credit customers" value={formatLKR(figures.cashReceived)} />
             <Row label="Cash refunds" value={`-${formatLKR(figures.cashRefunds)}`} />
             <div className="border-t pt-2" />
             <Row label="Card sales" value={formatLKR(figures.cardSales)} />
@@ -221,6 +223,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
             <CardContent className="space-y-2">
               <Row label="Opening float" value={formatLKR(closed!.openingFloat)} />
               <Row label={`Cash sales (${closed!.cashSalesCount})`} value={formatLKR(closed!.cashSales)} />
+              <Row label="Cash from credit customers" value={formatLKR(closed!.cashReceived)} />
               <Row label="Cash refunds" value={`-${formatLKR(closed!.cashRefunds)}`} />
               <Row label="Expected" value={formatLKR(closed!.expectedCash)} strong />
               <Row label="Counted" value={formatLKR(closed!.countedCash)} />
@@ -233,6 +236,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
               {changedSinceClose && (
                 <div className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300">
                   Since closing: {formatLKR(lateSales.toFixed(2))} more cash sales
+                  {!lateReceived.isZero() && <>, {formatLKR(lateReceived.toFixed(2))} more from credit customers</>}
                   {!lateRefunds.isZero() && <> and {formatLKR(lateRefunds.toFixed(2))} more cash refunds</>}.{' '}
                   {isOwner ? 'Recount to include them.' : 'Ask the owner to recount.'}
                 </div>

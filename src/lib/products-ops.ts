@@ -68,6 +68,18 @@ const createProductSchema = z.object({
   binLocation: z.string().trim().nullable().optional(),
   costPrice: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Cost price must be a valid non-negative amount'),
   price: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Selling price must be a valid non-negative amount'),
+  garagePrice: z
+    .string()
+    .trim()
+    .nullish()
+    .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Garage price must be a valid non-negative amount')
+    .transform((v) => (v ? v : null)),
+  wholesalePrice: z
+    .string()
+    .trim()
+    .nullish()
+    .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Wholesale price must be a valid non-negative amount')
+    .transform((v) => (v ? v : null)),
   reorderLevel: z.number().int().min(0, 'Reorder level cannot be negative').default(0),
   openingStock: z.number().int().min(0, 'Opening stock cannot be negative').default(0),
   isActive: z.boolean().default(true),
@@ -86,14 +98,27 @@ const updateProductSchema = z.object({
   binLocation: z.string().trim().nullable().optional(),
   costPrice: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Cost price must be a valid non-negative amount'),
   price: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Selling price must be a valid non-negative amount'),
+  garagePrice: z
+    .string()
+    .trim()
+    .nullish()
+    .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Garage price must be a valid non-negative amount')
+    .transform((v) => (v ? v : null)),
+  wholesalePrice: z
+    .string()
+    .trim()
+    .nullish()
+    .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Wholesale price must be a valid non-negative amount')
+    .transform((v) => (v ? v : null)),
   reorderLevel: z.number().int().min(0, 'Reorder level cannot be negative').default(0),
   isActive: z.boolean().default(true),
   alternatePartNumbers: z.array(alternateNumberSchema).default([]),
   fitments: z.array(fitmentSchema).default([]),
 });
 
-export type CreateProductInput = z.infer<typeof createProductSchema>;
-export type UpdateProductInput = z.infer<typeof updateProductSchema>;
+// Input types: the level prices may be left out and default to the shop's % off retail
+export type CreateProductInput = z.input<typeof createProductSchema>;
+export type UpdateProductInput = z.input<typeof updateProductSchema>;
 
 interface ServerActionResult<T = unknown> {
   success: boolean;
@@ -158,6 +183,8 @@ export async function executeCreateProduct(
           binLocation: data.binLocation || null,
           costPrice: data.costPrice,
           price: data.price,
+          garagePrice: data.garagePrice,
+          wholesalePrice: data.wholesalePrice,
           stockQty: data.openingStock,
           reorderLevel: data.reorderLevel,
           isActive: data.isActive,
@@ -280,6 +307,8 @@ export async function updateProduct(
           binLocation: data.binLocation || null,
           costPrice: data.costPrice,
           price: data.price,
+          garagePrice: data.garagePrice,
+          wholesalePrice: data.wholesalePrice,
           reorderLevel: data.reorderLevel,
           isActive: data.isActive,
         })

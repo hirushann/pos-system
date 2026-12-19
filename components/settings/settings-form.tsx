@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Loader2, Store, Receipt, Percent, Save, ImageIcon, Upload, Trash2, FileText } from 'lucide-react';
+import { Loader2, Store, Receipt, Percent, Save, ImageIcon, Upload, Trash2, FileText, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -34,6 +34,8 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
   const [cashierMaxDiscountPct, setCashierMaxDiscountPct] = React.useState(
     initialData.cashierMaxDiscountPct,
   );
+  const [garageDiscountPct, setGarageDiscountPct] = React.useState(initialData.garageDiscountPct);
+  const [wholesaleDiscountPct, setWholesaleDiscountPct] = React.useState(initialData.wholesaleDiscountPct);
   const [invoiceTemplate, setInvoiceTemplate] = React.useState<InvoiceTemplate>(initialData.invoiceTemplate);
   const setTemplate = (patch: Partial<InvoiceTemplate>) => setInvoiceTemplate((t) => ({ ...t, ...patch }));
   // Logo picked in the Company Logo card but not uploaded yet, shown in the preview too
@@ -53,6 +55,8 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
         phone: phone || null,
         receiptFooter: receiptFooter || null,
         cashierMaxDiscountPct,
+        garageDiscountPct,
+        wholesaleDiscountPct,
         invoiceTemplate,
       });
 
@@ -201,6 +205,45 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
                 <p className="text-xs text-destructive">{fieldErrors.cashierMaxDiscountPct}</p>
               )}
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-xs">
+          <CardHeader className="pb-4">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <Users className="h-5 w-5 text-primary" />
+              Garage & Wholesale Prices
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Default discount off the retail price for garage and wholesale customers. A product&apos;s own
+              garage or wholesale price, if set, is used instead.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2 max-w-xl">
+            {(
+              [
+                ['garageDiscountPct', 'Garage discount (%)', garageDiscountPct, setGarageDiscountPct],
+                ['wholesaleDiscountPct', 'Wholesale discount (%)', wholesaleDiscountPct, setWholesaleDiscountPct],
+              ] as const
+            ).map(([id, label, value, setter]) => (
+              <div key={id} className="space-y-1.5">
+                <label htmlFor={id} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  {label}
+                </label>
+                <div className="relative">
+                  <Input
+                    id={id}
+                    required
+                    value={value}
+                    onChange={(e) => setter(e.target.value)}
+                    className="h-10 pr-8 font-mono"
+                    disabled={isSaving}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground font-mono">%</span>
+                </div>
+                {fieldErrors[id] && <p className="text-xs text-destructive">{fieldErrors[id]}</p>}
+              </div>
+            ))}
           </CardContent>
         </Card>
 

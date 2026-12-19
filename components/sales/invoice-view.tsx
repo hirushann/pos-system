@@ -564,7 +564,19 @@ export function InvoiceView({
                               Payment: {sale.paymentMethod.toUpperCase()}
                               {sale.paymentMethod === 'Cheque' && sale.chequeNumber && ` No. ${sale.chequeNumber}`}
                               {sale.paymentMethod === 'Cheque' && sale.chequeBank && ` (${sale.chequeBank})`}
+                              {sale.priceLevel !== 'retail' && ` · ${sale.priceLevel.toUpperCase()} PRICES`}
                             </p>
+                            {sale.paymentMethod === 'Credit' && (
+                              <p>
+                                On account: Rs. {formatAmount(sale.total)}
+                                {sale.customerBalanceAfter !== null && (
+                                  <>
+                                    {'   '}
+                                    Balance due: Rs. {formatAmount(sale.customerBalanceAfter)}
+                                  </>
+                                )}
+                              </p>
+                            )}
                             {sale.amountTendered !== null && (
                               <p>
                                 Cash Given: Rs. {formatAmount(sale.amountTendered)}

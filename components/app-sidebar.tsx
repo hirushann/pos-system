@@ -17,6 +17,7 @@ import {
   Truck,
   LayoutDashboard,
   Wallet,
+  Contact,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/sidebar-context';
@@ -52,6 +53,7 @@ const navItems: NavItem[] = [
   { title: 'Inventory', href: '/inventory', icon: Boxes },
   { title: 'Sales', href: '/sales', icon: Receipt },
   { title: 'Cash-up', href: '/cash-up', icon: Wallet },
+  { title: 'Customers', href: '/customers', icon: Contact },
   { title: 'Suppliers', href: '/suppliers', icon: Truck, ownerOnly: true },
   { title: 'Reports', href: '/reports', icon: BarChart3, ownerOnly: true },
   { title: 'Users', href: '/users', icon: Users, ownerOnly: true },

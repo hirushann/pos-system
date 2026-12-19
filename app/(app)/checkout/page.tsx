@@ -19,6 +19,10 @@ export default async function CheckoutPage() {
         vehicleMakes={initialData.vehicleMakes}
         isOwner={user.role === 'owner'}
         cashierMaxDiscountPct={initialData.settings.cashierMaxDiscountPct}
+        levelDefaults={{
+          garageDiscountPct: initialData.settings.garageDiscountPct,
+          wholesaleDiscountPct: initialData.settings.wholesaleDiscountPct,
+        }}
       />
     </div>
   );

@@ -24,7 +24,7 @@ export default async function SalesPage({
     startDate?: string;
     endDate?: string;
     cashierId?: string;
-    paymentMethod?: 'all' | 'cash' | 'card' | 'cheque';
+    paymentMethod?: 'all' | 'cash' | 'card' | 'cheque' | 'credit';
     status?: 'all' | 'completed' | 'voided';
     search?: string;
   }>;

@@ -65,6 +65,7 @@ export interface CashierPerformanceItem {
   cashRevenue: string;
   cardRevenue: string;
   chequeRevenue: string;
+  creditRevenue: string;
   grossProfit: string;
 }
 
@@ -73,12 +74,13 @@ export interface DailySalesReportItem {
   salesCount: number;
   revenue: string;
   discount: string;
-  /** Customer refunds given that day; revenue, profit, cash and card are already net of them. */
+  /** Customer refunds given that day; revenue, profit, cash, card and credit are already net of them. */
   refunds: string;
   profit: string;
   cash: string;
   card: string;
   cheque: string;
+  credit: string;
 }
 
 export interface StockValuationCategoryItem {
@@ -120,18 +122,21 @@ interface RefundTotals {
   refunds: Decimal;
   cash: Decimal;
   card: Decimal;
+  /** Taken off a credit customer's balance instead of paid out. */
+  credit: Decimal;
   profitLoss: Decimal;
 }
 
 async function getRefunds(startUtc: Date, endUtc: Date, by: 'day' | 'cashier'): Promise<Map<string, RefundTotals>> {
   const key =
     by === 'day' ? sql`DATE_FORMAT(CONVERT_TZ(r.created_at, '+00:00', '+05:30'), '%Y-%m-%d')` : sql`s.cashier_id`;
-  const rows = await query<{ k: string; refunds: string; cash: string; card: string; profit_loss: string }>(sql`
+  const rows = await query<{ k: string; refunds: string; cash: string; card: string; credit: string; profit_loss: string }>(sql`
     SELECT
       ${key} AS k,
       COALESCE(SUM(ri.refund_amount), 0) AS refunds,
       COALESCE(SUM(CASE WHEN r.refund_method = 'cash' THEN ri.refund_amount ELSE 0 END), 0) AS cash,
       COALESCE(SUM(CASE WHEN r.refund_method = 'card' THEN ri.refund_amount ELSE 0 END), 0) AS card,
+      COALESCE(SUM(CASE WHEN r.refund_method = 'credit' THEN ri.refund_amount ELSE 0 END), 0) AS credit,
       COALESCE(SUM(ri.refund_amount - CASE WHEN ri.restocked THEN ri.unit_cost * ri.quantity ELSE 0 END), 0) AS profit_loss
     FROM sale_return_items ri
     JOIN sale_returns r ON r.id = ri.return_id
@@ -147,13 +152,20 @@ async function getRefunds(startUtc: Date, endUtc: Date, by: 'day' | 'cashier'): 
         refunds: new Decimal(r.refunds),
         cash: new Decimal(r.cash),
         card: new Decimal(r.card),
+        credit: new Decimal(r.credit),
         profitLoss: new Decimal(r.profit_loss),
       },
     ]),
   );
 }
 
-const NO_REFUNDS: RefundTotals = { refunds: new Decimal(0), cash: new Decimal(0), card: new Decimal(0), profitLoss: new Decimal(0) };
+const NO_REFUNDS: RefundTotals = {
+  refunds: new Decimal(0),
+  cash: new Decimal(0),
+  card: new Decimal(0),
+  credit: new Decimal(0),
+  profitLoss: new Decimal(0),
+};
 
 /** a - b as a 2-decimal money string. */
 const minus = (a: string | undefined, b: Decimal) => new Decimal(a || 0).minus(b).toFixed(2);
@@ -490,6 +502,7 @@ export async function getSalesByCashier(
     cash_revenue: string;
     card_revenue: string;
     cheque_revenue: string;
+    credit_revenue: string;
     gross_profit: string;
   }>(sql`
     SELECT
@@ -501,6 +514,7 @@ export async function getSalesByCashier(
       CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'cash' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS cash_revenue,
       CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'card' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS card_revenue,
       CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'cheque' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS cheque_revenue,
+      CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'credit' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS credit_revenue,
       CAST((COALESCE(SUM(items.items_margin), 0) - COALESCE(SUM(s.discount), 0)) AS DECIMAL(12,2)) AS gross_profit
     FROM sales s
     LEFT JOIN \`user\` u ON u.id = s.cashier_id
@@ -536,6 +550,7 @@ export async function getSalesByCashier(
         cash_revenue: '0',
         card_revenue: '0',
         cheque_revenue: '0',
+        credit_revenue: '0',
         gross_profit: '0',
       });
     }
@@ -553,6 +568,7 @@ export async function getSalesByCashier(
         cashRevenue: minus(r.cash_revenue, ref.cash),
         cardRevenue: minus(r.card_revenue, ref.card),
         chequeRevenue: r.cheque_revenue,
+        creditRevenue: minus(r.credit_revenue, ref.credit),
         grossProfit: minus(r.gross_profit, ref.profitLoss),
       };
     })
@@ -580,6 +596,7 @@ export async function getDailySalesReport(
     cash: string;
     card: string;
     cheque: string;
+    credit: string;
   }>(sql`
     SELECT
       DATE_FORMAT(CONVERT_TZ(s.created_at, '+00:00', '+05:30'), '%Y-%m-%d') AS sale_date,
@@ -589,7 +606,8 @@ export async function getDailySalesReport(
       CAST((COALESCE(SUM(items.items_margin), 0) - COALESCE(SUM(s.discount), 0)) AS DECIMAL(12,2)) AS profit,
       CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'cash' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS cash,
       CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'card' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS card,
-      CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'cheque' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS cheque
+      CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'cheque' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS cheque,
+      CAST(COALESCE(SUM(CASE WHEN s.payment_method = 'credit' THEN s.total ELSE 0 END), 0) AS DECIMAL(12,2)) AS credit
     FROM sales s
     LEFT JOIN (
       SELECT
@@ -621,6 +639,7 @@ export async function getDailySalesReport(
       cash: minus(r?.cash, ref.cash),
       card: minus(r?.card, ref.card),
       cheque: minus(r?.cheque, new Decimal(0)),
+      credit: minus(r?.credit, ref.credit),
     };
   });
 }
