@@ -208,7 +208,7 @@ describe('print agent with a network printer (tcp://host:9100)', () => {
     await new Promise<void>((r) => printer.listen(0, '127.0.0.1', () => r()));
     const printerPort = (printer.address() as import('node:net').AddressInfo).port;
     cfgDir = mkdtempSync(path.join(tmpdir(), 'print-agent-tcp-'));
-    const env = { ...process.env, PORT: String(port), ALLOWED_ORIGINS: GOOD_ORIGIN, THERMAL_PRINTER: `tcp://127.0.0.1:${printerPort}`, PRINT_AGENT_CONFIG: path.join(cfgDir, 'c.json') };
+    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), ALLOWED_ORIGINS: GOOD_ORIGIN, THERMAL_PRINTER: `tcp://127.0.0.1:${printerPort}`, PRINT_AGENT_CONFIG: path.join(cfgDir, 'c.json') };
     delete env.PRINT_COMMAND;
     tcpAgent = spawn('node', ['scripts/print-agent.mjs'], { env, stdio: 'ignore' });
     for (let i = 0; i < 50; i++) {

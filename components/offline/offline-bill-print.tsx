@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { ReceiptView } from '@/components/checkout/receipt-view';
 import type { ReceiptData } from '@/src/actions/sales';
 import type { InvoiceTemplate } from '@/src/lib/invoice-template';
+import { printBillDirect } from '@/src/lib/print-bill';
 
 /**
  * Prints a bill made offline straight from the till's own data, on the 80 mm layout (the
@@ -19,9 +20,17 @@ export function OfflineBillPrint({
   template: InvoiceTemplate;
   printKey: number;
 }) {
-  // Only rendered after a sale on this page, so the document is always there
+  const latest = React.useRef({ data, template });
+  React.useEffect(() => {
+    latest.current = { data, template };
+  });
+
+  // Only rendered after a sale on this page, so the document is always there.
+  // The print agent is on this computer, so it prints with no internet too.
   React.useEffect(() => {
     const timer = setTimeout(async () => {
+      const direct = await printBillDirect(latest.current.data, { ...latest.current.template, paperSize: 'thermal80' });
+      if (direct.kind === 'printed') return;
       const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('.offline-bill-print img'));
       await Promise.all(imgs.map((img) => img.decode().catch(() => undefined)));
       window.print();
