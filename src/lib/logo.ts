@@ -1,7 +1,7 @@
 /** The built-in images used until the owner uploads a company logo in Settings. */
 export const DEFAULT_LOGOS = {
   emblem: '/logo-emblem.png',
-  logo: '/logo.webp',
+  logo: '/logo.png',
   invoice: '/logo-invoice.png',
 } as const;
 

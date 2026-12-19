@@ -1,6 +1,6 @@
-# Jayaweera Logistic & Motors POS — Point of Sale & Inventory System
+# POS System — Single-Shop Point of Sale & Inventory
 
-A high-performance Point of Sale and Inventory Management system tailored for a retail vehicle spare parts shop in Sri Lanka.
+A Point of Sale and Inventory Management system for one retail shop (built for vehicle spare parts shops in Sri Lanka). Each client gets their own copy: their own domain, database and settings. For the multi-shop, self-serve version, see the separate `corner-cash-point-pos` project.
 
 - **Currency:** Sri Lankan Rupees (`Rs. 1,250.00` / LKR)
 - **Time Zone:** `Asia/Colombo` (UTC+05:30)
@@ -14,6 +14,7 @@ A high-performance Point of Sale and Inventory Management system tailored for a 
 3. [Environment Variables (.env.local)](#environment-variables-envlocal)
 4. [Database Initialization & Migrations](#database-initialization--migrations)
 5. [Creating the Store Owner](#creating-the-store-owner)
+   - [Setting Up a New Client](#setting-up-a-new-client)
 6. [Available npm Scripts](#available-npm-scripts)
 7. [Running Tests](#running-tests)
 8. [Database Backup & Restore](#database-backup--restore)
@@ -123,6 +124,19 @@ Provision the initial store owner account:
 npm run create-owner -- --email owner@example.com --name "Owner Name"
 ```
 *The script prints a generated password once: copy it when it appears. Run it again with the same email to reset that password.*
+
+### Setting Up a New Client
+
+Every client runs their own copy of this system. Nothing in the code is specific to one shop: the shop's name, address, phone, logo, receipt footer, invoice template and label size all live in that client's database and are set from **Settings**.
+
+1. On the client's server, clone the repo and install: `git clone <repository-url> pos-system && cd pos-system && npm install`.
+2. Create a MySQL database for the client (e.g. `clientname_pos`) and copy `.env.example` to `.env.local`. Set `DATABASE_URL` to that database, `BETTER_AUTH_URL` to the client's domain (e.g. `https://pos.clientshop.lk`) and a new `BETTER_AUTH_SECRET` (`openssl rand -base64 32`). Never reuse another client's secret.
+3. Run `npm run db:migrate`. Skip `npm run db:seed` unless the client wants the sample spare-parts catalogue.
+4. Create the client's owner login with `npm run create-owner -- --email ... --name "..."` and hand over the password.
+5. Build and start: `npm run build && npm run start`, behind the client's domain with HTTPS.
+6. Sign in as the owner and fill in **Settings**: shop name, address, phone, logo, receipt footer, invoice template and label size. Until then the system shows "Your Shop Name" and a neutral placeholder logo, and invoices print without a logo.
+
+To update a client later, `git pull`, `npm install`, `npm run db:migrate`, then rebuild and restart. Their data and settings are untouched.
 
 ---
 

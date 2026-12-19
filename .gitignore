@@ -49,3 +49,5 @@ next-env.d.ts
 .suspended
 
 /owner.txt
+!.env.example
+/graphify-out/

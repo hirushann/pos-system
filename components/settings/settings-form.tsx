@@ -102,7 +102,7 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
                 required
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
-                placeholder="Jayaweera Logistic & Motors (Pvt) Ltd"
+                placeholder="Your Shop Name (Pvt) Ltd"
                 className="h-10 focus-visible:ring-2 focus-visible:ring-ring"
                 disabled={isSaving}
               />
