@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { formatLKR } from '@/src/lib/money';
-import { CheckCircle2, Printer, PlusCircle } from 'lucide-react';
+import { CheckCircle2, CloudOff, Printer, PlusCircle } from 'lucide-react';
 
 interface SaleSuccessDialogProps {
   open: boolean;
@@ -24,8 +24,12 @@ interface SaleSuccessDialogProps {
     chequeNumber?: string | null;
     customerName?: string | null;
     customerBalance?: string | null;
+    /** Billed with no internet: saved on this till until it syncs. */
+    offline?: boolean;
   } | null;
   onNewSale: () => void;
+  /** Offline bills print from the till's own data instead of the invoice page. */
+  onPrint?: () => void;
 }
 
 export function SaleSuccessDialog({
@@ -33,6 +37,7 @@ export function SaleSuccessDialog({
   onOpenChange,
   saleData,
   onNewSale,
+  onPrint,
 }: SaleSuccessDialogProps) {
   const newSaleBtnRef = React.useRef<HTMLButtonElement>(null);
 
@@ -48,6 +53,7 @@ export function SaleSuccessDialog({
   if (!saleData) return null;
 
   const handlePrint = () => {
+    if (onPrint) return onPrint();
     const invoiceUrl = `/sales/${saleData.saleId}/invoice`;
     window.open(invoiceUrl, '_blank', 'noopener,noreferrer,width=980,height=900');
   };
@@ -74,6 +80,11 @@ export function SaleSuccessDialog({
           <p className="text-sm text-muted-foreground">
             Invoice: <strong className="font-mono text-foreground font-semibold">{saleData.receiptNumber}</strong>
           </p>
+          {saleData.offline && (
+            <p className="mx-auto mt-1 flex items-center justify-center gap-1.5 rounded-md bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-800 dark:text-amber-200">
+              <CloudOff className="h-3.5 w-3.5" /> Saved on this till. It syncs when the internet is back.
+            </p>
+          )}
         </DialogHeader>
 
         {/* Change Due / Payment Summary */}

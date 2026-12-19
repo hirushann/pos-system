@@ -22,7 +22,6 @@ import {
   Loader2,
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
-import { searchPartsAction } from '@/src/actions/sales';
 import type { CheckoutPartItem, VehicleMakeOption } from '@/src/data/checkout';
 import { toast } from 'sonner';
 import { priceForLevel, PRICE_LEVEL_LABELS, type LevelDefaults, type PriceLevel } from '@/src/lib/price-levels';
@@ -35,6 +34,10 @@ interface CheckoutSearchPanelProps {
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   priceLevel: PriceLevel;
   levelDefaults: LevelDefaults;
+  /** Server search online, the till's local copy offline. */
+  searchParts: (params: { query?: string; makeId?: number; modelId?: number; year?: number }) => Promise<CheckoutPartItem[]>;
+  /** Offline: parts may be sold past the stock in the till's copy (the owner checks them after sync). */
+  allowOutOfStock?: boolean;
 }
 
 export function CheckoutSearchPanel({
@@ -45,6 +48,8 @@ export function CheckoutSearchPanel({
   searchInputRef,
   priceLevel,
   levelDefaults,
+  searchParts,
+  allowOutOfStock = false,
 }: CheckoutSearchPanelProps) {
   const [query, setQuery] = React.useState('');
   const [selectedMakeId, setSelectedMakeId] = React.useState<number | undefined>(undefined);
@@ -71,7 +76,7 @@ export function CheckoutSearchPanel({
       setIsLoading(true);
       try {
         const yearNum = selectedYear.trim() ? parseInt(selectedYear.trim(), 10) : undefined;
-        const res = await searchPartsAction({
+        const res = await searchParts({
           query: query.trim() || undefined,
           makeId: selectedMakeId,
           modelId: selectedModelId,
@@ -87,7 +92,7 @@ export function CheckoutSearchPanel({
     }, 200);
 
     return () => clearTimeout(timer);
-  }, [query, selectedMakeId, selectedModelId, selectedYear]);
+  }, [query, selectedMakeId, selectedModelId, selectedYear, searchParts]);
 
   // Scroll highlighted item into view
   React.useEffect(() => {
@@ -104,19 +109,25 @@ export function CheckoutSearchPanel({
   // Check and add product to cart
   const handleAdd = React.useCallback(
     (product: CheckoutPartItem) => {
-      if (product.stockQty <= 0) {
+      if (product.stockQty <= 0 && !allowOutOfStock) {
         toast.error(`"${product.partNumber}" (${product.name}) is out of stock`);
         return;
       }
       onAddToCart(product);
-      toast.success(`Added ${product.partNumber} to cart`, { duration: 1500 });
+      if (product.stockQty <= 0) {
+        toast.warning(`Added ${product.partNumber}: none in stock as far as this till knows. The owner will check it after sync.`, {
+          duration: 3000,
+        });
+      } else {
+        toast.success(`Added ${product.partNumber} to cart`, { duration: 1500 });
+      }
       // Keep search focused and ready for next scan/search
       if (searchInputRef.current) {
         searchInputRef.current.focus();
         searchInputRef.current.select();
       }
     },
-    [onAddToCart, searchInputRef],
+    [onAddToCart, searchInputRef, allowOutOfStock],
   );
 
   // Handle keyboard navigation inside search input
@@ -168,7 +179,7 @@ export function CheckoutSearchPanel({
       if (trimmed.length > 0) {
         setIsLoading(true);
         try {
-          const directSearch = await searchPartsAction({ query: query.trim() });
+          const directSearch = await searchParts({ query: query.trim() });
           const directMatch = directSearch.find(
             (p) =>
               p.partNumber.toLowerCase() === trimmed ||
@@ -385,7 +396,7 @@ export function CheckoutSearchPanel({
                 data-product-index={index}
                 onClick={() => {
                   setHighlightedIndex(index);
-                  if (!isOutOfStock) handleAdd(item);
+                  if (!isOutOfStock || allowOutOfStock) handleAdd(item);
                 }}
                 className={`group flex items-center justify-between gap-3 p-3 transition-colors cursor-pointer select-none ${
                   isHighlighted

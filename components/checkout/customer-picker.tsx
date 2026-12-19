@@ -10,6 +10,8 @@ import { createCustomer, searchCustomersForCheckout } from '@/src/actions/custom
 import { formatLKR } from '@/src/lib/money';
 import { PRICE_LEVELS, PRICE_LEVEL_LABELS, type PriceLevel } from '@/src/lib/price-levels';
 import Decimal from 'decimal.js';
+import { isNetworkError, useOptionalOfflineTill } from '@/components/offline/offline-till-provider';
+import { searchLocalCustomers } from '@/src/lib/offline/search';
 
 export interface PickedCustomer {
   id: number;
@@ -64,26 +66,35 @@ export function CustomerPicker({
   const [loading, setLoading] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
+  const offline = useOptionalOfflineTill();
+  const isOffline = offline ? !offline.online : false;
+  const localCustomers = offline?.snapshot?.customers;
 
   React.useEffect(() => {
     if (!open) return;
     const q = query.trim();
+    const local = () => setResults(localCustomers ? searchLocalCustomers(localCustomers, q) : []);
     const t = setTimeout(async () => {
+      if (isOffline) return local();
       setLoading(true);
       try {
         setResults(await searchCustomersForCheckout(q));
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Could not search customers');
+        if (isNetworkError(err)) local();
+        else toast.error(err instanceof Error ? err.message : 'Could not search customers');
       } finally {
         setLoading(false);
       }
     }, 200);
     return () => clearTimeout(t);
-  }, [query, open]);
+  }, [query, open, isOffline, localCustomers]);
 
   const addNew = async () => {
     const name = query.trim();
     if (!name) return;
+    if (isOffline) {
+      return toast.error('New customers can only be added while online. Bill this one as a walk-in (type the name in Customer details).');
+    }
     setAdding(true);
     const phone = /^[\d +-]{9,}$/.test(name) ? name : null;
     const res = await createCustomer({ name: phone ? 'Customer' : name, phone });
@@ -174,7 +185,12 @@ export function CustomerPicker({
           {!loading && results.length === 0 && query.trim() === '' && (
             <div className="p-2.5 text-muted-foreground">No customers yet. Type a name to add one.</div>
           )}
-          {query.trim() !== '' && (
+          {isOffline && (
+            <div className="border-t px-2.5 py-1.5 text-[11px] text-muted-foreground">
+              Offline: customers from this till&apos;s copy. New customers need the internet.
+            </div>
+          )}
+          {query.trim() !== '' && !isOffline && (
             <button
               type="button"
               disabled={adding}

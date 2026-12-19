@@ -7,13 +7,41 @@ import { DiscountDialog, type DiscountState } from './discount-dialog';
 import { PaymentDialog } from './payment-dialog';
 import { SaleSuccessDialog } from './sale-success-dialog';
 import type { CheckoutPartItem, VehicleMakeOption } from '@/src/data/checkout';
-import { completeSale, lookupBarcode, type CompleteSaleResultData } from '@/src/actions/sales';
+import {
+  completeSale,
+  lookupBarcode,
+  searchPartsAction,
+  type BarcodeLookupResult,
+  type CompleteSaleResultData,
+  type ReceiptData,
+} from '@/src/actions/sales';
 import { playScanSuccessBeep, playScanErrorBeep } from '@/src/lib/audio-beeper';
 import { LinkBarcodeDialog } from './link-barcode-dialog';
 import Decimal from 'decimal.js';
 import { toast } from 'sonner';
 import { isPriceLevel, priceForLevel, type LevelDefaults, type PriceLevel } from '@/src/lib/price-levels';
 import { CustomerPicker, PriceLevelSwitch, type PickedCustomer } from './customer-picker';
+import { isNetworkError, useOfflineTill } from '@/components/offline/offline-till-provider';
+import { OfflineBillPrint } from '@/components/offline/offline-bill-print';
+import { lookupLocalBarcode, searchLocalParts, type LocalSearchParams } from '@/src/lib/offline/search';
+import { computeOfflineSale } from '@/src/lib/offline/sale-math';
+import { offlineReceiptData } from '@/src/lib/offline/receipt';
+import { DEFAULT_INVOICE_TEMPLATE, type InvoiceTemplate } from '@/src/lib/invoice-template';
+
+type Payment = {
+  method: 'cash' | 'card' | 'cheque' | 'credit';
+  amountTendered?: string;
+  chequeNumber?: string;
+  chequeBank?: string;
+  chequeDate?: string;
+};
+
+type BarcodeLookup = {
+  success: boolean;
+  data?: BarcodeLookupResult;
+  error?: string;
+  productName?: string;
+};
 
 const CART_STORAGE_KEY = 'pos_checkout_cart_v1';
 
@@ -72,10 +100,48 @@ export function CheckoutTerminal({
   const ownLevel: PriceLevel = isOwner ? walkInLevel : 'retail';
   const priceLevel: PriceLevel = customer?.priceLevel ?? ownLevel;
 
+  // Offline till: local copy, outbox and connectivity
+  const offline = useOfflineTill();
+  const isOffline = !offline.online;
+  const { reportNetworkFailure } = offline;
+  const snapshotRef = React.useRef(offline.snapshot);
+  React.useEffect(() => {
+    snapshotRef.current = offline.snapshot;
+  }, [offline.snapshot]);
+  const [offlinePrint, setOfflinePrint] = React.useState<{ data: ReceiptData; template: InvoiceTemplate; key: number } | null>(null);
+
+  /** Server search online; the till's local copy (same matching and order) offline. */
+  const searchParts = React.useCallback(
+    async (params: LocalSearchParams): Promise<CheckoutPartItem[]> => {
+      const local = () => {
+        const snap = snapshotRef.current;
+        return snap ? searchLocalParts(snap.products, snap.vehicleMakes, params) : [];
+      };
+      if (isOffline) return local();
+      try {
+        return await searchPartsAction(params);
+      } catch (err) {
+        if (!isNetworkError(err)) throw err;
+        reportNetworkFailure();
+        return local();
+      }
+    },
+    [isOffline, reportNetworkFailure],
+  );
+
+  /** Credit customers offline: what they owe as far as this till knows, unsynced bills included. */
+  const customerForPayment = React.useMemo(
+    () =>
+      customer
+        ? { ...customer, balance: new Decimal(customer.balance).plus(offline.unsyncedCredit(customer.id)).toFixed(2) }
+        : null,
+    [customer, offline],
+  );
+
   // Dialog visibility states
   const [isDiscountOpen, setIsDiscountOpen] = React.useState(false);
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
-  const [completedSale, setCompletedSale] = React.useState<CompleteSaleResultData | null>(null);
+  const [completedSale, setCompletedSale] = React.useState<(CompleteSaleResultData & { offline?: boolean }) | null>(null);
   const [isSuccessOpen, setIsSuccessOpen] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   // One id per cart, made on the first payment attempt and reused on every retry
@@ -180,8 +246,8 @@ export function CheckoutTerminal({
       setCartItems((prev) => {
         const existing = prev.find((i) => i.productId === product.id);
         if (existing) {
-          // If already in cart, increment quantity up to available stock
-          const newQty = Math.min(existing.quantity + qtyToAdd, product.stockQty);
+          // If already in cart, increment quantity up to available stock (offline: no cap, flagged later)
+          const newQty = isOffline ? existing.quantity + qtyToAdd : Math.min(existing.quantity + qtyToAdd, product.stockQty);
           return prev.map((i) =>
             i.productId === product.id
               ? { ...i, quantity: newQty, stockQty: product.stockQty }
@@ -200,14 +266,14 @@ export function CheckoutTerminal({
             garagePrice: product.garagePrice,
             wholesalePrice: product.wholesalePrice,
             stockQty: product.stockQty,
-            quantity: Math.min(qtyToAdd, product.stockQty),
+            quantity: isOffline ? qtyToAdd : Math.min(qtyToAdd, product.stockQty),
             unit: product.unit,
             binLocation: product.binLocation,
           },
         ];
       });
     },
-    [priceLevel, levelDefaults],
+    [priceLevel, levelDefaults, isOffline],
   );
 
   /** Picking a garage / wholesale customer re-prices the whole cart. */
@@ -271,14 +337,33 @@ export function CheckoutTerminal({
 
       if (!code) return false;
 
-      const res = await lookupBarcode(code);
+      const localLookup = (): BarcodeLookup => {
+        const snap = snapshotRef.current;
+        const hit = snap ? lookupLocalBarcode(snap.products, code) : null;
+        if (!hit) return { success: false, error: 'not_found' };
+        return { success: true, data: { barcodeId: 0, code, kind: 'local', product: { ...hit, isActive: true } } };
+      };
+      let res: BarcodeLookup;
+      let usedLocal = isOffline;
+      if (isOffline) {
+        res = localLookup();
+      } else {
+        try {
+          res = await lookupBarcode(code);
+        } catch (err) {
+          if (!isNetworkError(err)) throw err;
+          reportNetworkFailure();
+          usedLocal = true;
+          res = localLookup();
+        }
+      }
 
       if (res.success && res.data) {
         const p = res.data.product;
-        // Check stock against current cart
+        // Check stock against current cart (offline the till may sell past its copy)
         const existing = cartItems.find((i) => i.productId === p.id);
         const inCart = existing ? existing.quantity : 0;
-        if (inCart + qty > p.stockQty) {
+        if (!usedLocal && inCart + qty > p.stockQty) {
           playScanErrorBeep();
           toast.error(
             `Insufficient stock for "${p.partNumber}". Available: ${p.stockQty}, already ${inCart} in cart.`,
@@ -326,6 +411,11 @@ export function CheckoutTerminal({
       }
 
       // res.error === 'not_found'
+      if (usedLocal) {
+        // Typed words (not a scan) fall through to the search list without a warning
+        if (!/\s/.test(code)) toast.error(`Barcode ${code} is not in this till's copy. Search the part by number instead.`);
+        return false;
+      }
       if (isOwner) {
         toast.error(`Barcode ${code} not found`, {
           description: 'Link this barcode to a catalog part.',
@@ -345,7 +435,7 @@ export function CheckoutTerminal({
 
       return false;
     },
-    [cartItems, handleAddToCart, isOwner],
+    [cartItems, handleAddToCart, isOwner, isOffline, reportNetworkFailure],
   );
 
   // 6. Global Keyboard Shortcuts & USB Scanner Burst Detector
@@ -443,13 +533,106 @@ export function CheckoutTerminal({
   }, [cartItems.length, handleProcessBarcodeScan]);
 
   // 6. Complete Sale Execution
-  const handleConfirmSale = async (payment: {
-    method: 'cash' | 'card' | 'cheque' | 'credit';
-    amountTendered?: string;
-    chequeNumber?: string;
-    chequeBank?: string;
-    chequeDate?: string;
-  }) => {
+  const clearCartAfterSale = () => {
+    setCartItems([]);
+    setDiscount({ type: 'none', value: '0' });
+    setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
+    setCustomer(null);
+    setWalkInLevel('retail');
+    setSaleKey(null);
+    localStorage.removeItem(CART_STORAGE_KEY);
+  };
+
+  /** No internet: bill from the till's copy, keep it in the outbox, print it from local data. */
+  const completeOffline = async (payment: Payment, key: string): Promise<void> => {
+    const till = offline.till;
+    if (!till) {
+      toast.error('This browser has no till number yet, so it cannot bill offline. Open the till once while online.', {
+        duration: 6000,
+      });
+      return;
+    }
+    const math = computeOfflineSale({
+      lines: cartItems.map((l) => ({
+        product: {
+          id: l.productId,
+          name: l.name,
+          partNumber: l.partNumber,
+          unit: l.unit,
+          price: l.retailPrice ?? l.unitPrice,
+          garagePrice: l.garagePrice ?? null,
+          wholesalePrice: l.wholesalePrice ?? null,
+        },
+        quantity: l.quantity,
+      })),
+      priceLevel,
+      levelDefaults,
+      discountType: discount.type,
+      discountValue: discount.value,
+      role: offline.user.role,
+      cashierMaxDiscountPct,
+      payment,
+      customer: customerForPayment,
+    });
+    if (!math.ok) {
+      toast.error(math.error, { duration: 5000 });
+      return;
+    }
+    const sale = await offline.recordOfflineSale((receiptNumber, offlineSeq) => ({
+      clientSaleId: key,
+      tillId: till.id,
+      offlineSeq,
+      receiptNumber,
+      createdAt: new Date().toISOString(),
+      cashierId: offline.user.id,
+      cashierName: offline.user.name,
+      priceLevel,
+      customerId: customer?.id ?? null,
+      customerName: customerInfo.name.trim() || customer?.name || null,
+      customerPhone: customerInfo.phone.trim() || customer?.phone || null,
+      vehicleNo: customerInfo.vehicleNo.trim() || null,
+      paymentMethod: payment.method,
+      amountTendered: math.amountTendered,
+      changeGiven: math.changeGiven,
+      chequeNumber: payment.method === 'cheque' ? payment.chequeNumber?.trim() || null : null,
+      chequeBank: payment.method === 'cheque' ? payment.chequeBank?.trim() || null : null,
+      chequeDate: payment.method === 'cheque' ? payment.chequeDate || null : null,
+      discountType: discount.type,
+      discountValue: discount.value || '0',
+      subtotal: math.subtotal,
+      discount: math.discount,
+      total: math.total,
+      customerBalanceAfter: math.customerBalanceAfter,
+      items: math.items,
+    }));
+
+    clearCartAfterSale();
+    setIsPaymentOpen(false);
+    setCompletedSale({
+      saleId: 0,
+      receiptNumber: sale.receiptNumber,
+      total: sale.total,
+      subtotal: sale.subtotal,
+      discount: sale.discount,
+      changeGiven: sale.changeGiven,
+      amountTendered: sale.amountTendered,
+      paymentMethod: sale.paymentMethod,
+      chequeNumber: sale.chequeNumber,
+      priceLevel: sale.priceLevel,
+      customerName: sale.customerName,
+      customerBalance: sale.customerBalanceAfter,
+      offline: true,
+    });
+    setIsSuccessOpen(true);
+    const snap = snapshotRef.current;
+    setOfflinePrint({
+      data: offlineReceiptData(sale, snap?.shop ?? null),
+      template: snap?.template ?? DEFAULT_INVOICE_TEMPLATE,
+      key: Date.now(),
+    });
+  };
+
+  const handleConfirmSale = async (payment: Payment) => {
     if (cartItems.length === 0) {
       toast.error('Cart cannot be empty');
       return;
@@ -468,6 +651,16 @@ export function CheckoutTerminal({
     }
 
     setIsSubmitting(true);
+    if (isOffline) {
+      try {
+        await completeOffline(payment, key);
+      } catch (err) {
+        toast.error(err instanceof Error ? `Could not save the bill on this till: ${err.message}` : 'Could not save the bill on this till');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
     try {
       const res = await completeSale({
         clientSaleId: key,
@@ -502,21 +695,27 @@ export function CheckoutTerminal({
       }
 
       // Success: Clear cart & storage
-      setCartItems([]);
-      setDiscount({ type: 'none', value: '0' });
-      setCustomerInfo({ name: '', phone: '', vehicleNo: '' });
-      setCustomer(null);
-      setWalkInLevel('retail');
-      setSaleKey(null);
-      localStorage.removeItem(CART_STORAGE_KEY);
+      clearCartAfterSale();
+      void offline.refreshSnapshot();
 
       // Close payment dialog and open success dialog
       setIsPaymentOpen(false);
       setCompletedSale(res.data);
       setIsSuccessOpen(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Checkout encountered an error';
-      toast.error(msg);
+      if (isNetworkError(err)) {
+        // The internet dropped mid-sale: bill it offline with the same id, so if the server did
+        // get it, sync finds it and nothing is recorded twice.
+        reportNetworkFailure();
+        try {
+          await completeOffline(payment, key);
+        } catch (e) {
+          toast.error(e instanceof Error ? `Could not save the bill on this till: ${e.message}` : 'Could not save the bill on this till');
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : 'Checkout encountered an error';
+        toast.error(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -525,6 +724,7 @@ export function CheckoutTerminal({
   const handleNewSale = () => {
     setIsSuccessOpen(false);
     setCompletedSale(null);
+    setOfflinePrint(null);
     setTimeout(() => {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
@@ -537,8 +737,8 @@ export function CheckoutTerminal({
       <div className="flex items-center justify-between rounded-lg border bg-card/80 px-3 py-1.5 text-xs text-muted-foreground shadow-2xs shrink-0 flex-wrap gap-2">
         <div className="flex items-center gap-3 flex-wrap">
           <span className="font-semibold text-foreground flex items-center gap-1.5">
-            <span className="flex h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>POS Register</span>
+            <span className={`flex h-2 w-2 rounded-full ${isOffline ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'}`} />
+            <span>POS Register{isOffline ? ' (offline)' : ''}</span>
           </span>
           <div className="flex items-center gap-1.5">
             <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
@@ -597,6 +797,8 @@ export function CheckoutTerminal({
             levelDefaults={levelDefaults}
             onProcessBarcodeScan={handleProcessBarcodeScan}
             searchInputRef={searchInputRef}
+            searchParts={searchParts}
+            allowOutOfStock={isOffline}
           />
         </div>
 
@@ -625,6 +827,7 @@ export function CheckoutTerminal({
               ) : null
             }
             hasCustomer={customer !== null}
+            allowOversell={isOffline}
           />
         </div>
       </div>
@@ -650,7 +853,7 @@ export function CheckoutTerminal({
         itemCount={cartItems.reduce((acc, curr) => acc + curr.quantity, 0)}
         onConfirmSale={handleConfirmSale}
         isSubmitting={isSubmitting}
-        customer={customer}
+        customer={customerForPayment}
       />
 
       {/* Sale Success Modal */}
@@ -659,7 +862,15 @@ export function CheckoutTerminal({
         onOpenChange={setIsSuccessOpen}
         saleData={completedSale}
         onNewSale={handleNewSale}
+        onPrint={
+          completedSale?.offline && offlinePrint
+            ? () => setOfflinePrint((p) => (p ? { ...p, key: Date.now() } : p))
+            : undefined
+        }
       />
+
+      {/* Bills made offline print from the till's own data (80 mm layout) */}
+      {offlinePrint && <OfflineBillPrint data={offlinePrint.data} template={offlinePrint.template} printKey={offlinePrint.key} />}
 
       {/* Owner Link Barcode Modal */}
       <LinkBarcodeDialog

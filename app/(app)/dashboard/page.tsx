@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Boxes,
   CalendarClock,
+  CloudOff,
   FileClock,
   PackagePlus,
   Receipt,
@@ -24,6 +25,7 @@ import {
 import { getLowStockProducts } from '@/src/data/inventory';
 import { getPaginatedSales } from '@/src/data/sales';
 import { getPayablesSummary } from '@/src/data/suppliers';
+import { countOpenOfflineFlags } from '@/src/lib/offline-ops';
 import { formatAmount, formatLKR } from '@/src/lib/money';
 import { addDays } from '@/src/lib/supplier-payables';
 import { OverviewCards } from '@/components/reports/overview-cards';
@@ -76,7 +78,7 @@ export default async function DashboardPage() {
   const today = getColomboDateString(new Date());
   const from30 = addDays(today, -29);
 
-  const [metrics, revenue, topParts, lowStock, recentSales, payables, stock] = await Promise.all([
+  const [metrics, revenue, topParts, lowStock, recentSales, payables, stock, offlineChecks] = await Promise.all([
     getDashboardSummaryMetrics(),
     getLast30DaysRevenue(),
     getTopParts(from30, today),
@@ -84,6 +86,7 @@ export default async function DashboardPage() {
     getPaginatedSales({ pageSize: 6 }, user),
     getPayablesSummary(),
     getStockValuationReport(),
+    countOpenOfflineFlags(),
   ]);
 
   const firstName = (user.name || '').split(' ')[0] || 'there';
@@ -118,6 +121,22 @@ export default async function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {offlineChecks > 0 && (
+        <Link
+          href="/offline-sales"
+          className="flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 transition-colors hover:bg-amber-500/15 dark:text-amber-200"
+        >
+          <CloudOff className="h-5 w-5 shrink-0" />
+          <span className="flex-1">
+            <strong>
+              {offlineChecks} {offlineChecks === 1 ? 'thing' : 'things'} to check
+            </strong>{' '}
+            from bills made while a till was offline (stock below zero, credit over limit, changed prices).
+          </span>
+          <ArrowRight className="h-4 w-4 shrink-0" />
+        </Link>
+      )}
 
       {/* Today vs same weekday last week */}
       <section className="space-y-2">

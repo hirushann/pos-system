@@ -62,6 +62,8 @@ interface CheckoutCartPanelProps {
   /** Owner's Retail / Garage / Wholesale switch for walk-in sales; null when not offered. */
   levelSlot?: React.ReactNode;
   hasCustomer: boolean;
+  /** Offline: quantities may go past the stock in the till's copy (flagged for the owner after sync). */
+  allowOversell?: boolean;
 }
 
 export function CheckoutCartPanel({
@@ -81,6 +83,7 @@ export function CheckoutCartPanel({
   customerSlot,
   levelSlot = null,
   hasCustomer,
+  allowOversell = false,
 }: CheckoutCartPanelProps) {
   const [showCustomerFields, setShowCustomerFields] = React.useState(false);
 
@@ -209,7 +212,8 @@ export function CheckoutCartPanel({
         ) : (
           items.map((line) => {
             const lineTotal = new Decimal(line.unitPrice).times(line.quantity);
-            const isAtMax = line.quantity >= line.stockQty;
+            const isAtMax = !allowOversell && line.quantity >= line.stockQty;
+            const isOversold = line.quantity > line.stockQty;
 
             return (
               <div
@@ -238,6 +242,11 @@ export function CheckoutCartPanel({
                         (Max on hand)
                       </span>
                     )}
+                    {isOversold && (
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        (more than in stock: owner checks after sync)
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -263,13 +272,13 @@ export function CheckoutCartPanel({
                   <Input
                     type="number"
                     min="1"
-                    max={line.stockQty}
+                    max={allowOversell ? undefined : line.stockQty}
                     aria-label={`Quantity for ${line.name}`}
                     value={line.quantity}
                     onChange={(e) => {
                       const val = parseInt(e.target.value, 10);
                       if (!isNaN(val) && val >= 1) {
-                        onUpdateQuantity(line.productId, Math.min(val, line.stockQty));
+                        onUpdateQuantity(line.productId, allowOversell ? val : Math.min(val, line.stockQty));
                       }
                     }}
                     className="h-7 w-12 text-center font-mono text-xs font-bold px-1"

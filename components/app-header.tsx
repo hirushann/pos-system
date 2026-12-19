@@ -18,6 +18,7 @@ import {
 import { ModeToggle } from '@/components/mode-toggle';
 import { useSidebar } from '@/components/sidebar-context';
 import { authClient, useSession } from '@/src/lib/auth-client';
+import { forgetOfflineCopy } from '@/components/offline/offline-till-provider';
 
 export function AppHeader({ shopName }: { shopName: string }) {
   const router = useRouter();
@@ -28,6 +29,7 @@ export function AppHeader({ shopName }: { shopName: string }) {
   const isOwner = user?.role === 'owner';
 
   const handleLogout = async () => {
+    await forgetOfflineCopy();
     await authClient.signOut();
     router.push('/login');
     router.refresh();

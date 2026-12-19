@@ -18,6 +18,7 @@ import {
   LayoutDashboard,
   Wallet,
   Contact,
+  CloudOff,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/sidebar-context';
@@ -43,6 +44,8 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   ownerOnly?: boolean;
+  /** Shows the count of offline sales the owner still has to check. */
+  badge?: 'offlineFlags';
 }
 
 const navItems: NavItem[] = [
@@ -54,17 +57,27 @@ const navItems: NavItem[] = [
   { title: 'Sales', href: '/sales', icon: Receipt },
   { title: 'Cash-up', href: '/cash-up', icon: Wallet },
   { title: 'Customers', href: '/customers', icon: Contact },
+  { title: 'Offline sales to check', href: '/offline-sales', icon: CloudOff, ownerOnly: true, badge: 'offlineFlags' },
   { title: 'Suppliers', href: '/suppliers', icon: Truck, ownerOnly: true },
   { title: 'Reports', href: '/reports', icon: BarChart3, ownerOnly: true },
   { title: 'Users', href: '/users', icon: Users, ownerOnly: true },
   { title: 'Settings', href: '/settings', icon: Settings, ownerOnly: true },
 ];
 
-export function AppSidebar({ shopName }: { shopName: string }) {
+export function AppSidebar({
+  shopName,
+  isOwner: ownerFromServer,
+  offlineFlagCount = 0,
+}: {
+  shopName: string;
+  /** From the server, so the menu stays right when the session can't be checked (offline). */
+  isOwner?: boolean;
+  offlineFlagCount?: number;
+}) {
   const pathname = usePathname();
   const { isCollapsed, toggleCollapse, isMobileOpen, setMobileOpen } = useSidebar();
   const { data: session } = useSession();
-  const isOwner = session?.user?.role === 'owner';
+  const isOwner = ownerFromServer ?? session?.user?.role === 'owner';
 
   const visibleItems = navItems.filter((item) => !item.ownerOnly || isOwner);
 
@@ -88,8 +101,21 @@ export function AppSidebar({ shopName }: { shopName: string }) {
                 collapsed && 'justify-center px-2',
               )}
             >
-              <Icon className="h-5 w-5 shrink-0" />
-              {!collapsed && <span>{item.title}</span>}
+              <span className="relative">
+                <Icon className="h-5 w-5 shrink-0" />
+                {collapsed && item.badge === 'offlineFlags' && offlineFlagCount > 0 && (
+                  <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-card" />
+                )}
+              </span>
+              {!collapsed && <span className="flex-1">{item.title}</span>}
+              {!collapsed && item.badge === 'offlineFlags' && offlineFlagCount > 0 && (
+                <span
+                  className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+                  aria-label={`${offlineFlagCount} to check`}
+                >
+                  {offlineFlagCount}
+                </span>
+              )}
             </Link>
           );
 
