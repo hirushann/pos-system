@@ -105,7 +105,8 @@ export const products = mysqlTable(
       sql`(${t.garagePrice} IS NULL OR ${t.garagePrice} >= 0) AND (${t.wholesalePrice} IS NULL OR ${t.wholesalePrice} >= 0)`,
     ),
     check('products_cost_price_check', sql`${t.costPrice} >= 0`),
-    check('products_stock_qty_check', sql`${t.stockQty} >= 0`),
+    // No stock >= 0 check: bills made while the till was offline are recorded as sold even when
+    // that takes stock below zero (flagged for the owner). Online sales still refuse to oversell.
     check('products_reorder_level_check', sql`${t.reorderLevel} >= 0`),
     index('products_part_number_idx').on(t.partNumber),
     index('products_name_idx').on(t.name),
@@ -236,9 +237,15 @@ export const sales = mysqlTable(
     customerId: bigint('customer_id', { mode: 'number' }).references((): AnyMySqlColumn => customers.id),
     /** retail | garage | wholesale: which price list the lines were charged at. */
     priceLevel: varchar('price_level', { length: 16 }).notNull().default('retail'),
+    /** Billed on a till while it had no internet; recorded later by sync with its offline number. */
+    offline: boolean('offline').notNull().default(false),
+    tillId: bigint('till_id', { mode: 'number' }).references((): AnyMySqlColumn => tills.id),
+    syncedAt: ts('synced_at'),
+    syncedBy: varchar('synced_by', { length: 255 }).references(() => user.id),
     createdAt: ts('created_at').notNull().default(nowSql),
   },
   (t) => [
+    index('sales_till_id_idx').on(t.tillId),
     check('sales_price_level_check', sql`${t.priceLevel} IN ('retail', 'garage', 'wholesale')`),
     check('sales_credit_customer_check', sql`${t.paymentMethod} <> 'credit' OR ${t.customerId} IS NOT NULL`),
     index('sales_customer_id_idx').on(t.customerId),
@@ -401,7 +408,6 @@ export const stockMovements = mysqlTable(
   },
   (t) => [
     check('stock_movements_change_qty_check', sql`${t.changeQty} <> 0`),
-    check('stock_movements_qty_after_check', sql`${t.qtyAfter} >= 0`),
     check(
       'stock_movements_reason_check',
       sql`${t.reason} IN ('opening', 'sale', 'void', 'return', 'received', 'adjustment', 'supplier_return')`,
@@ -862,6 +868,9 @@ export type NewProductPartNumber = typeof productPartNumbers.$inferInsert;
 export type ProductBarcode = typeof productBarcodes.$inferSelect;
 export type NewProductBarcode = typeof productBarcodes.$inferInsert;
 
+export type Till = typeof tills.$inferSelect;
+export type OfflineSaleFlag = typeof offlineSaleFlags.$inferSelect;
+
 export type Sale = typeof sales.$inferSelect;
 export type NewSale = typeof sales.$inferInsert;
 
@@ -890,3 +899,54 @@ export type SupplierInvoiceItem = typeof supplierInvoiceItems.$inferSelect;
 export type SupplierReturn = typeof supplierReturns.$inferSelect;
 export type SupplierReturnItem = typeof supplierReturnItems.$inferSelect;
 export type SupplierRefund = typeof supplierRefunds.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Tills (browsers that bill) and checks for bills made while offline
+// ---------------------------------------------------------------------------
+
+/** A browser that runs the register. Offline bills are numbered `<code>-<6-digit seq>`. */
+export const tills = mysqlTable('tills', {
+  id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+  /** T1, T2, ...; never reused, so offline numbers stay unique. */
+  code: varchar('code', { length: 16 }).notNull().unique(),
+  name: varchar('name', { length: 100 }).notNull(),
+  /** Highest offline bill number this till has synced; a till never numbers below it. */
+  lastOfflineSeq: int('last_offline_seq').notNull().default(0),
+  lastSeenAt: ts('last_seen_at'),
+  createdBy: varchar('created_by', { length: 255 }).references(() => user.id),
+  createdAt: ts('created_at').notNull().default(nowSql),
+});
+
+export const OFFLINE_FLAG_KINDS = [
+  'stock_negative',
+  'over_credit_limit',
+  'price_differs',
+  'product_inactive',
+  'discount_over_limit',
+  'printed_number_differs',
+] as const;
+export type OfflineFlagKind = (typeof OFFLINE_FLAG_KINDS)[number];
+
+/** Something about a synced offline bill the owner should look at. */
+export const offlineSaleFlags = mysqlTable(
+  'offline_sale_flags',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    saleId: bigint('sale_id', { mode: 'number' })
+      .notNull()
+      .references(() => sales.id, { onDelete: 'cascade' }),
+    kind: varchar('kind', { length: 32 }).notNull(),
+    detail: text('detail').notNull(),
+    createdAt: ts('created_at').notNull().default(nowSql),
+    resolvedAt: ts('resolved_at'),
+    resolvedBy: varchar('resolved_by', { length: 255 }).references(() => user.id),
+  },
+  (t) => [
+    check(
+      'offline_sale_flags_kind_check',
+      sql`${t.kind} IN ('stock_negative', 'over_credit_limit', 'price_differs', 'product_inactive', 'discount_over_limit', 'printed_number_differs')`,
+    ),
+    index('offline_sale_flags_sale_idx').on(t.saleId),
+    index('offline_sale_flags_resolved_idx').on(t.resolvedAt),
+  ],
+);

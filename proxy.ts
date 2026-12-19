@@ -58,6 +58,8 @@ export function proxy(request: NextRequest) {
   const suspended = existsSync(SUSPENDED_FILE);
   if (suspended || existsSync(MAINTENANCE_FILE)) {
     if (pathname === '/logo-emblem.png') return NextResponse.next(); // the logo on the page above
+    // The till app itself stays installable/updatable; while this page is up the till bills offline
+    if (pathname === '/sw.js' || pathname === '/manifest.webmanifest') return NextResponse.next();
     return suspended ? suspendedResponse() : maintenanceResponse();
   }
 
@@ -69,6 +71,7 @@ export function proxy(request: NextRequest) {
   if (
     pathname.startsWith('/api/auth') ||
     pathname === '/api/logo' || // shown on the login page
+    pathname.startsWith('/api/offline/') || // the till's sync API answers 401 JSON itself, never a login page
     pathname.startsWith('/_next') ||
     pathname.includes('.')
   ) {

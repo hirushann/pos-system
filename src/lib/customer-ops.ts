@@ -117,7 +117,7 @@ export async function getCustomerBalanceAfterSale(customerId: number, saleId: nu
 }
 
 // Correlated balance for list queries (customers table aliased as `customers`).
-const balanceSql = sql<string>`(
+export const balanceSql = sql<string>`(
   SELECT COALESCE(SUM(s.total), 0) FROM ${sales} s
   WHERE s.customer_id = \`customers\`.\`id\`
     AND s.payment_method = 'credit' AND s.status = 'completed'

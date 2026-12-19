@@ -28,6 +28,20 @@ describe('maintenance mode', () => {
     expect(proxy(new NextRequest('http://localhost/api/auth/get-session')).status).toBe(503);
   });
 
+  it("lets the till app's service worker and manifest through, but not the till API", () => {
+    writeFileSync(flag, '');
+    expect(proxy(new NextRequest('http://localhost/sw.js')).status).toBe(200);
+    expect(proxy(new NextRequest('http://localhost/manifest.webmanifest')).status).toBe(200);
+    // The till treats this 503 as "no internet" and keeps billing offline
+    expect(proxy(new NextRequest('http://localhost/api/offline/ping')).status).toBe(503);
+  });
+
+  it('sends the till API through without a login (it answers 401 itself, never a login redirect)', () => {
+    const res = proxy(new NextRequest('http://localhost/api/offline/sync', { method: 'POST' }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('location')).toBeNull();
+  });
+
   it('lets requests through once the file is gone', () => {
     const res = proxy(new NextRequest('http://localhost/login'));
     expect(res.status).toBe(200);
