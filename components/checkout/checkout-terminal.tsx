@@ -384,6 +384,7 @@ export function CheckoutTerminal({
           wholesalePrice: p.wholesalePrice,
           stockQty: p.stockQty,
           alternateNumbers: [],
+          isGenuine: p.isGenuine,
         };
 
         handleAddToCart(checkoutItem, qty);

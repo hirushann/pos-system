@@ -91,6 +91,8 @@ export const products = mysqlTable(
     wholesalePrice: decimal('wholesale_price', { precision: 10, scale: 2 }),
     stockQty: int('stock_qty').notNull().default(0),
     reorderLevel: int('reorder_level').notNull().default(0),
+    /** Genuine (original manufacturer) part, as opposed to non-genuine / aftermarket. */
+    isGenuine: boolean('is_genuine').notNull().default(false),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: ts('created_at').notNull().default(nowSql),
     updatedAt: ts('updated_at')

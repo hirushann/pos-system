@@ -1,0 +1,1 @@
+ALTER TABLE `products` ADD `is_genuine` boolean DEFAULT false NOT NULL;

@@ -82,6 +82,7 @@ const createProductSchema = z.object({
     .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Wholesale price must be a valid non-negative amount')
     .transform((v) => (v ? v : null)),
   reorderLevel: z.number().int().min(0, 'Reorder level cannot be negative').default(0),
+  isGenuine: z.boolean().default(false),
   openingStock: z.number().int().min(0, 'Opening stock cannot be negative').default(0),
   isActive: z.boolean().default(true),
   alternatePartNumbers: z.array(alternateNumberSchema).default([]),
@@ -112,6 +113,7 @@ const updateProductSchema = z.object({
     .refine((v) => !v || /^\d+(\.\d{1,2})?$/.test(v), 'Wholesale price must be a valid non-negative amount')
     .transform((v) => (v ? v : null)),
   reorderLevel: z.number().int().min(0, 'Reorder level cannot be negative').default(0),
+  isGenuine: z.boolean().default(false),
   isActive: z.boolean().default(true),
   alternatePartNumbers: z.array(alternateNumberSchema).default([]),
   fitments: z.array(fitmentSchema).default([]),
@@ -188,6 +190,7 @@ export async function executeCreateProduct(
           wholesalePrice: data.wholesalePrice,
           stockQty: data.openingStock,
           reorderLevel: data.reorderLevel,
+          isGenuine: data.isGenuine,
           isActive: data.isActive,
         })
         .$returningId();
@@ -311,6 +314,7 @@ export async function updateProduct(
           garagePrice: data.garagePrice,
           wholesalePrice: data.wholesalePrice,
           reorderLevel: data.reorderLevel,
+          isGenuine: data.isGenuine,
           isActive: data.isActive,
         })
         .where(eq(products.id, id));

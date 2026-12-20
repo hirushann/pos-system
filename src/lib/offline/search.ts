@@ -3,6 +3,7 @@
  * src/data/checkout.ts (same fields, same filters, same ranking) so offline results match.
  */
 import type { SnapshotProduct, SnapshotVehicleMake } from './types';
+import { counterpartsOf, indexByPartNumber } from '@/src/lib/genuine';
 
 export interface LocalSearchParams {
   query?: string;
@@ -78,7 +79,13 @@ export function searchLocalParts(
     return an < bn ? -1 : an > bn ? 1 : 0;
   });
 
-  return matches.slice(0, limit);
+  // The other kind of the same part (genuine vs non-genuine), as the server search adds it
+  const results = matches.slice(0, limit);
+  const index = indexByPartNumber(productsList);
+  return results.map((p) => {
+    const found = counterpartsOf(p, index);
+    return found.length > 0 ? { ...p, counterparts: found } : p;
+  });
 }
 
 /** Exact barcode match on the local copy (case-insensitive, like the database). */

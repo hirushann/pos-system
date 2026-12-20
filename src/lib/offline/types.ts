@@ -18,6 +18,10 @@ export interface SnapshotProduct {
   wholesalePrice: string | null;
   stockQty: number;
   alternateNumbers: string[];
+  /** Genuine (original manufacturer) part. */
+  isGenuine: boolean;
+  /** Filled in by the local search: the other kind of the same part. */
+  counterparts?: SnapshotProduct[];
   barcodes: string[];
   /** Vehicle models this part fits, with the optional year range. */
   fitments: Array<{ modelId: number; yearFrom: number | null; yearTo: number | null }>;

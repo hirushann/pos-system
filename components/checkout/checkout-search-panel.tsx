@@ -20,6 +20,7 @@ import {
   MapPin,
   Package,
   Loader2,
+  BadgeCheck,
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import type { CheckoutPartItem, VehicleMakeOption } from '@/src/data/checkout';
@@ -415,6 +416,7 @@ export function CheckoutSearchPanel({
                         {item.brandName}
                       </Badge>
                     )}
+                    <GenuineBadge item={item} />
                     {item.binLocation && (
                       <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground font-mono">
                         <MapPin className="h-3 w-3" />
@@ -434,6 +436,41 @@ export function CheckoutSearchPanel({
                       </span>
                     )}
                   </div>
+
+                  {/* The other kind of the same part, side by side (genuine vs non-genuine) */}
+                  {item.counterparts?.map((c) => {
+                    const cOut = c.stockQty <= 0;
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex items-center gap-2 rounded-md border border-dashed bg-muted/30 px-2 py-1 text-[11px]"
+                      >
+                        <GenuineBadge item={c} always />
+                        <span className="font-mono font-semibold">{c.partNumber}</span>
+                        {c.brandName && <span className="text-muted-foreground truncate">{c.brandName}</span>}
+                        <span className="ml-auto font-mono font-bold tabular-nums">
+                          {formatLKR(priceForLevel(c, priceLevel, levelDefaults))}
+                        </span>
+                        <span className={`font-mono tabular-nums ${cOut ? 'text-destructive' : 'text-muted-foreground'}`}>
+                          {cOut ? 'out of stock' : `${c.stockQty} ${c.unit}`}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={cOut && !allowOutOfStock}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAdd(c);
+                          }}
+                          className="h-6 px-2 text-[10px]"
+                          aria-label={`Add ${c.isGenuine ? 'genuine' : 'non-genuine'} ${c.name} to cart`}
+                        >
+                          <Plus className="h-3 w-3" /> Add
+                        </Button>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Right stock and price */}
@@ -492,5 +529,25 @@ export function CheckoutSearchPanel({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * "Genuine" on genuine parts. "Non-genuine" only where it helps: on a part that has a genuine
+ * counterpart, or (always) in the side-by-side line, since unmarked parts are non-genuine too.
+ */
+function GenuineBadge({ item, always = false }: { item: CheckoutPartItem; always?: boolean }) {
+  if (item.isGenuine) {
+    return (
+      <Badge className="gap-0.5 bg-emerald-600 px-1.5 py-0 text-[10px] text-white hover:bg-emerald-600">
+        <BadgeCheck className="h-3 w-3" /> Genuine
+      </Badge>
+    );
+  }
+  if (!always && !item.counterparts?.length) return null;
+  return (
+    <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-normal">
+      Non-genuine
+    </Badge>
   );
 }

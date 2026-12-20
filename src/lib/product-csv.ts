@@ -35,6 +35,7 @@ export const PRODUCT_CSV_COLUMNS = [
   'stock',
   'reorder_level',
   'active',
+  'genuine',
   'alternate_part_numbers',
   'manufacturer_barcodes',
   'internal_barcode',
@@ -104,6 +105,10 @@ const ALIASES: Record<string, ProductCsvColumn> = {
   active: 'active',
   is_active: 'active',
   status: 'active',
+  genuine: 'genuine',
+  is_genuine: 'genuine',
+  genuine_part: 'genuine',
+  oem: 'genuine',
   alternate_part_numbers: 'alternate_part_numbers',
   alternate_numbers: 'alternate_part_numbers',
   alternates: 'alternate_part_numbers',
@@ -146,6 +151,8 @@ export interface ParsedProductRow {
   stock: number | null;
   reorderLevel: number | null;
   isActive: boolean | null;
+  /** Genuine (original manufacturer) part. null = blank: a new part follows its brand, an existing one is left alone. */
+  isGenuine: boolean | null;
   /** null = cell left blank (do not touch). */
   alternates: ParsedAlternate[] | null;
   /** null = cell left blank (do not touch). */
@@ -193,6 +200,14 @@ function parseActive(raw: string): boolean | null | 'invalid' {
   if (v === '') return null;
   if (['yes', 'y', 'true', '1', 'active'].includes(v)) return true;
   if (['no', 'n', 'false', '0', 'inactive'].includes(v)) return false;
+  return 'invalid';
+}
+
+function parseYesNo(raw: string): boolean | null | 'invalid' {
+  const v = raw.trim().toLowerCase();
+  if (v === '') return null;
+  if (['yes', 'y', 'true', '1', 'genuine', 'oem'].includes(v)) return true;
+  if (['no', 'n', 'false', '0', 'non-genuine', 'non genuine', 'nongenuine', 'aftermarket'].includes(v)) return false;
   return 'invalid';
 }
 
@@ -308,6 +323,7 @@ export function parseProductCsv(text: string): ParsedProductCsv {
       stock: null,
       reorderLevel: null,
       isActive: null,
+      isGenuine: null,
       alternates: null,
       barcodes: null,
       errors: [],
@@ -357,6 +373,11 @@ export function parseProductCsv(text: string): ParsedProductCsv {
     if (active === 'invalid') row.errors.push('Active must be yes or no (also true/false, 1/0, active/inactive).');
     else row.isActive = active;
 
+    // Genuine flag
+    const genuine = parseYesNo(cell(line, 'genuine'));
+    if (genuine === 'invalid') row.errors.push('Genuine must be yes or no (also true/false, 1/0, genuine/non-genuine).');
+    else row.isGenuine = genuine;
+
     // Lists
     row.alternates = parseAlternates(cell(line, 'alternate_part_numbers'), row.partNumber, row);
     row.barcodes = parseBarcodes(cell(line, 'manufacturer_barcodes'), row);
@@ -381,8 +402,8 @@ export function productCsvTemplate(): string {
     [...PRODUCT_CSV_COLUMNS],
     [
       '', 'Front Brake Pad Set', '04465-12610', 'Brakes', 'Toyota Genuine', '', 'Fits Axio and Premio', 'set', 'A-04',
-      '6500', '8900', '10', '3', 'yes', 'oem:04465-02220;FDB1617', '4901234567894;4901234567900', '',
+      '6500', '8900', '10', '3', 'yes', 'yes', 'oem:04465-02220;FDB1617', '4901234567894;4901234567900', '',
     ],
-    ['', 'Engine Oil 4L', 'MOB-5W30-4L', 'Oils & Fluids', 'Mobil', '', '', 'pcs', '', '8200', '9800', '24', '6', 'yes', '', '', ''],
+    ['', 'Engine Oil 4L', 'MOB-5W30-4L', 'Oils & Fluids', 'Mobil', '', '', 'pcs', '', '8200', '9800', '24', '6', 'yes', 'no', '', '', ''],
   ]);
 }

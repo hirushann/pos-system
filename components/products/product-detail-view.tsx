@@ -14,6 +14,7 @@ import {
   History,
   Shield,
   Car,
+  BadgeCheck,
 } from 'lucide-react';
 
 interface ProductDetailViewProps {
@@ -38,6 +39,13 @@ export function ProductDetailView({ product, isOwner }: ProductDetailViewProps) 
             <Badge variant={product.isActive ? 'default' : 'secondary'} className="text-[10px]">
               {product.isActive ? 'Active' : 'Inactive'}
             </Badge>
+            {product.isGenuine ? (
+              <Badge className="gap-0.5 bg-emerald-600 text-[10px] text-white hover:bg-emerald-600">
+                <BadgeCheck className="h-3 w-3" /> Genuine
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-[10px] font-normal">Non-genuine</Badge>
+            )}
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             {product.name}
@@ -184,6 +192,40 @@ export function ProductDetailView({ product, isOwner }: ProductDetailViewProps) 
                   <Badge key={alt.id} variant="outline" className="font-mono text-xs">
                     {alt.partNumber} ({alt.kind.toUpperCase()})
                   </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* The other kind of this part: genuine vs non-genuine, same part number */}
+          <div className="space-y-3 rounded-xl border bg-card p-4 shadow-2xs">
+            <h3 className="text-sm font-semibold">
+              {product.isGenuine ? 'Non-genuine versions of this part' : 'Genuine versions of this part'}
+            </h3>
+            {!product.counterparts?.length ? (
+              <p className="text-xs text-muted-foreground italic">
+                None in the catalog. Parts are matched when they share a part number or an alternate / OEM code.
+              </p>
+            ) : (
+              <div className="divide-y rounded-lg border">
+                {product.counterparts.map((c) => (
+                  <Link
+                    key={c.id}
+                    href={`/products/${c.id}`}
+                    className="flex items-center gap-3 px-3 py-2 text-xs hover:bg-muted/40"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono font-semibold text-primary">{c.partNumber}</div>
+                      <div className="truncate text-muted-foreground">
+                        {c.name}
+                        {c.brandName && ` · ${c.brandName}`}
+                      </div>
+                    </div>
+                    <span className={`font-mono tabular-nums ${c.stockQty > 0 ? 'text-muted-foreground' : 'text-destructive'}`}>
+                      {c.stockQty > 0 ? `${c.stockQty} ${c.unit}` : 'out of stock'}
+                    </span>
+                    <span className="font-mono font-bold tabular-nums">{formatLKR(c.price)}</span>
+                  </Link>
                 ))}
               </div>
             )}

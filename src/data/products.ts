@@ -11,6 +11,7 @@ import {
   suppliers,
 } from '@/src/db/schema';
 import { eq, sql, and, desc, inArray, count } from 'drizzle-orm';
+import { findCounterparts, type CheckoutPartItem } from '@/src/data/checkout';
 import Decimal from 'decimal.js';
 
 export interface ProductBarcodeItem {
@@ -57,6 +58,8 @@ export interface ProductListItem {
   marginPct?: string | null; // Omitted / undefined for cashier
   stockQty: number;
   reorderLevel: number;
+  /** Genuine (original manufacturer) part. */
+  isGenuine: boolean;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -76,6 +79,8 @@ export interface ProductListItem {
     yearFrom: number | null;
     yearTo: number | null;
   }>;
+  /** Product page only: the other kind of the same part (genuine vs non-genuine). */
+  counterparts?: CheckoutPartItem[];
 }
 
 export interface PaginatedProductsResult {
@@ -198,6 +203,7 @@ export async function getPaginatedProducts(
       costPrice: products.costPrice,
       stockQty: products.stockQty,
       reorderLevel: products.reorderLevel,
+      isGenuine: products.isGenuine,
       isActive: products.isActive,
       createdAt: products.createdAt,
       updatedAt: products.updatedAt,
@@ -350,6 +356,7 @@ export async function getPaginatedProducts(
       marginPct,
       stockQty: r.stockQty,
       reorderLevel: r.reorderLevel,
+      isGenuine: r.isGenuine,
       isActive: r.isActive,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
@@ -420,6 +427,7 @@ export async function getProductById(
       costPrice: products.costPrice,
       stockQty: products.stockQty,
       reorderLevel: products.reorderLevel,
+      isGenuine: products.isGenuine,
       isActive: products.isActive,
       createdAt: products.createdAt,
       updatedAt: products.updatedAt,
@@ -512,6 +520,7 @@ export async function getProductById(
     marginPct,
     stockQty: row.stockQty,
     reorderLevel: row.reorderLevel,
+    isGenuine: row.isGenuine,
     isActive: row.isActive,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -519,6 +528,21 @@ export async function getProductById(
     barcodes: typedBarcodes,
     alternatePartNumbers: altRows,
     fitments: fitmentRows,
+    counterparts: await findCounterparts({
+      id: row.id,
+      sku: row.sku,
+      name: row.name,
+      partNumber: row.partNumber,
+      brandName: row.brandName,
+      binLocation: row.binLocation,
+      unit: row.unit,
+      price: row.price,
+      garagePrice: row.garagePrice,
+      wholesalePrice: row.wholesalePrice,
+      stockQty: row.stockQty,
+      isGenuine: row.isGenuine,
+      alternateNumbers: altRows.map((a) => a.partNumber),
+    }),
   };
 }
 

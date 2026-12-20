@@ -950,6 +950,7 @@ export interface BarcodeLookupResult {
     garagePrice: string | null;
     wholesalePrice: string | null;
     stockQty: number;
+    isGenuine: boolean;
     isActive: boolean;
   };
 }
@@ -1003,6 +1004,7 @@ export async function executeLookupBarcode(
       garagePrice: products.garagePrice,
       wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
+      isGenuine: products.isGenuine,
       isActive: products.isActive,
     })
     .from(productBarcodes)
@@ -1055,6 +1057,7 @@ export async function executeLookupBarcode(
         garagePrice: row.garagePrice,
         wholesalePrice: row.wholesalePrice,
         stockQty: row.stockQty,
+        isGenuine: row.isGenuine,
         isActive: row.isActive,
       },
     },

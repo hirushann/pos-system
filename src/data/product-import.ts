@@ -12,6 +12,7 @@ import {
 } from '@/src/db/schema';
 import { guardCell, toCsv } from '@/src/lib/csv';
 import { generateUniqueProductCode } from '@/src/lib/internal-barcode';
+import { brandSuggestsGenuine } from '@/src/lib/genuine';
 import {
   PRODUCT_CSV_COLUMNS,
   matchKey,
@@ -61,6 +62,7 @@ interface ExistingProduct {
   stockQty: number;
   reorderLevel: number;
   isActive: boolean;
+  isGenuine: boolean;
 }
 
 interface PlannedRow extends PreviewRow {
@@ -116,6 +118,7 @@ async function loadLookups(executor: Executor): Promise<Lookups> {
         stockQty: products.stockQty,
         reorderLevel: products.reorderLevel,
         isActive: products.isActive,
+        isGenuine: products.isGenuine,
       })
       .from(products),
     executor.select({ id: categories.id, name: categories.name }).from(categories),
@@ -254,6 +257,9 @@ async function buildPlan(executor: Executor, csvText: string): Promise<Plan> {
       }
       if (row.isActive !== null && row.isActive !== existing.isActive) {
         note('active', existing.isActive ? 'yes' : 'no', row.isActive ? 'yes' : 'no');
+      }
+      if (row.isGenuine !== null && row.isGenuine !== existing.isGenuine) {
+        note('genuine', existing.isGenuine ? 'yes' : 'no', row.isGenuine ? 'yes' : 'no');
       }
       if (row.alternates !== null) {
         const current = new Set((lookups.alternatesByProduct.get(existing.id) ?? []).map(altKey));
@@ -432,6 +438,7 @@ export async function commitProductImport(
             stockQty: stock,
             reorderLevel: row.reorderLevel ?? 0,
             isActive: row.isActive ?? true,
+            isGenuine: row.isGenuine ?? brandSuggestsGenuine(row.brand),
           })
           .$returningId();
 
@@ -475,6 +482,7 @@ export async function commitProductImport(
             ...(row.binLocation !== null ? { binLocation: row.binLocation } : {}),
             ...(row.reorderLevel !== null ? { reorderLevel: row.reorderLevel } : {}),
             ...(row.isActive !== null ? { isActive: row.isActive } : {}),
+            ...(row.isGenuine !== null ? { isGenuine: row.isGenuine } : {}),
           })
           .where(eq(products.id, productId));
 
@@ -529,6 +537,7 @@ export async function exportProductsCsv(): Promise<string> {
         stockQty: products.stockQty,
         reorderLevel: products.reorderLevel,
         isActive: products.isActive,
+        isGenuine: products.isGenuine,
       })
       .from(products)
       .innerJoin(categories, eq(products.categoryId, categories.id))
@@ -577,6 +586,7 @@ export async function exportProductsCsv(): Promise<string> {
     p.stockQty,
     p.reorderLevel,
     p.isActive ? 'yes' : 'no',
+    p.isGenuine ? 'yes' : 'no',
     guardCell((alternates.get(p.id) ?? []).join(';')),
     guardCell((manufacturerBarcodes.get(p.id) ?? []).join(';')),
     internalBarcodes.get(p.id) ?? '',

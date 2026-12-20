@@ -110,6 +110,7 @@ export async function buildOfflineSnapshot(actor: Actor & { name: string }, till
       garagePrice: products.garagePrice,
       wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
+      isGenuine: products.isGenuine,
     })
     .from(products)
     .leftJoin(brands, eq(products.brandId, brands.id))

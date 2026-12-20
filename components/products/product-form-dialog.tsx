@@ -23,6 +23,7 @@ import {
 import { ProductListItem } from '@/src/data/products';
 import { createProduct, updateProduct } from '@/src/actions/products';
 import { toast } from 'sonner';
+import { brandSuggestsGenuine } from '@/src/lib/genuine';
 import { ManufacturerBarcodesManager } from './manufacturer-barcodes-manager';
 import {
   Plus,
@@ -131,6 +132,16 @@ function ProductFormContent({
     product ? product.stockQty.toString() : '0',
   );
   const [isActive, setIsActive] = React.useState(product ? product.isActive : true);
+  const [isGenuine, setIsGenuine] = React.useState(product ? product.isGenuine : false);
+  // Until the box is ticked by hand, a new part follows its brand ("Toyota Genuine" -> genuine)
+  const [genuineTouched, setGenuineTouched] = React.useState(isEdit);
+  const chooseBrand = (value: string) => {
+    setBrandId(value);
+    if (!genuineTouched) {
+      const brand = brands.find((b) => b.id.toString() === value);
+      setIsGenuine(brandSuggestsGenuine(brand?.name));
+    }
+  };
 
   // Dynamic lists
   const [alternateNumbers, setAlternateNumbers] = React.useState<AltPartNumberState[]>(
@@ -258,6 +269,7 @@ function ProductFormContent({
           wholesalePrice: wholesalePrice.trim() || null,
           reorderLevel: reorderLevelNum,
           isActive,
+          isGenuine,
           alternatePartNumbers: validAlts,
           fitments: validFitments,
         });
@@ -286,6 +298,7 @@ function ProductFormContent({
           reorderLevel: reorderLevelNum,
           openingStock: openingStockNum,
           isActive,
+          isGenuine,
           alternatePartNumbers: validAlts,
           fitments: validFitments,
         });
@@ -439,7 +452,7 @@ function ProductFormContent({
                   </button>
                 )}
               </div>
-              <Select value={brandId} onValueChange={setBrandId}>
+              <Select value={brandId} onValueChange={chooseBrand}>
                 <SelectTrigger id="prod-brand" className="w-full">
                   <SelectValue placeholder="Select Brand" />
                 </SelectTrigger>
@@ -626,6 +639,25 @@ function ProductFormContent({
               />
               {fieldErrors.wholesalePrice && <p className="text-xs font-medium text-destructive">{fieldErrors.wholesalePrice}</p>}
             </div>
+          </div>
+
+          <div className="flex items-start gap-2 pt-1">
+            <input
+              type="checkbox"
+              id="prod-genuine"
+              checked={isGenuine}
+              onChange={(e) => {
+                setGenuineTouched(true);
+                setIsGenuine(e.target.checked);
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary"
+            />
+            <Label htmlFor="prod-genuine" className="cursor-pointer font-normal leading-snug">
+              Genuine part (original manufacturer)
+              <span className="block text-xs text-muted-foreground">
+                At checkout it is shown next to the non-genuine parts with the same part number, and the reverse.
+              </span>
+            </Label>
           </div>
 
           <div className="flex items-center gap-2 pt-1">

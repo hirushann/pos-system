@@ -1084,7 +1084,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
 
       const exported = await exportProductsCsv();
       expect(exported.charCodeAt(0)).toBe(0xfeff); // BOM for Excel
-      expect(exported).toContain('sku,name,part_number,category,brand,supplier,description,unit,bin_location,cost_price,selling_price,stock,reorder_level,active,alternate_part_numbers,manufacturer_barcodes,internal_barcode');
+      expect(exported).toContain('sku,name,part_number,category,brand,supplier,description,unit,bin_location,cost_price,selling_price,stock,reorder_level,active,genuine,alternate_part_numbers,manufacturer_barcodes,internal_barcode');
       expect(exported).toContain('TEST-PAD-01');
       expect(exported).toContain('1500.50');
       expect(exported).toContain('oem:OEM-1;ALT-1');

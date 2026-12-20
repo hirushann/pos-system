@@ -203,6 +203,7 @@ On the **Products** page the owner has **Export CSV** and **Import CSV** buttons
 | `supplier` | No | Preferred supplier. Must be the name of a supplier that already exists (add it under Suppliers first). Blank leaves it as it is |
 | `stock` | No | Opening stock for NEW products only (see below) |
 | `reorder_level`, `active` | No | `active`: yes/no, true/false, 1/0 |
+| `genuine` | No | yes/no: a genuine (original manufacturer) part. Blank on a new part: yes when the brand name contains "Genuine" or "OEM" |
 | `alternate_part_numbers` | No | Items separated by `;`. `oem:04465-02220;FDB1617` = one OEM number and one alternate |
 | `manufacturer_barcodes` | No | Items separated by `;` |
 | `internal_barcode` | - | Written on export for reference, ignored on import |
