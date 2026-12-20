@@ -9,6 +9,7 @@ import { requireUser } from '@/src/lib/auth-guards';
 import { getColomboDateString, getColomboDayRange } from '@/src/lib/dates';
 import type { ServerActionResult } from '@/src/lib/sales-ops';
 import { getDbErrorKind } from '@/src/lib/db-errors';
+import { normaliseMoneyInput } from '@/src/lib/money-input';
 
 /*
  * End-of-day cash-up for the shop's single shared drawer, one per Colombo calendar day:
@@ -174,12 +175,6 @@ export async function getRecentCashUps(limit = 30): Promise<CashUpRecord[]> {
     .orderBy(desc(cashUps.businessDate))
     .limit(limit);
   return rows.map(toRecord);
-}
-
-/** "Rs. 12,500.50" -> "12500.50": people type amounts the way they write them. */
-export function normaliseMoneyInput(v: string): string {
-  const t = v.trim().replace(/^rs\.?\s*/i, '').replace(/\s+/g, '');
-  return /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t) ? t.replace(/,/g, '') : t;
 }
 
 const moneyInput = (label: string) =>

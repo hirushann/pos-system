@@ -14,7 +14,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { closeCashUp } from '@/src/actions/cash-up';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
-import { normaliseMoneyInput, type CashUpRecord, type CashUpSummary } from '@/src/lib/cash-up-ops';
+import type { CashUpRecord, CashUpSummary } from '@/src/lib/cash-up-ops';
+import { normaliseMoneyInput } from '@/src/lib/money-input';
 
 interface CashUpViewProps {
   summary: CashUpSummary;
