@@ -634,7 +634,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
         {
           items: [{ productId, quantity }],
           paymentMethod: 'cash',
-          amountTendered: '100000.00',
+          amountTendered: '50000.00',
           discountType: 'none',
           discountValue: '0',
         },
@@ -1345,7 +1345,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
         TEST_CASHIER,
       );
       await executeCompleteSale(
-        { items: [{ productId: seed.product1Id, quantity: 1 }], paymentMethod: 'cash', amountTendered: '99999', discountType: 'none', discountValue: '0' },
+        { items: [{ productId: seed.product1Id, quantity: 1 }], paymentMethod: 'cash', amountTendered: '50000', discountType: 'none', discountValue: '0' },
         TEST_CASHIER,
       );
 
@@ -1369,7 +1369,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect((await getSaleDetail(id, TEST_OWNER))?.chequeStatus).toBe('bounced');
 
       const cash = await executeCompleteSale(
-        { items: [{ productId: seed.product1Id, quantity: 1 }], paymentMethod: 'cash', amountTendered: '99999', discountType: 'none', discountValue: '0' },
+        { items: [{ productId: seed.product1Id, quantity: 1 }], paymentMethod: 'cash', amountTendered: '50000', discountType: 'none', discountValue: '0' },
         TEST_CASHIER,
       );
       expect((await setSaleChequeStatusOp(cash.data!.saleId, 'cleared', TEST_OWNER)).success).toBe(false);

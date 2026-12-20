@@ -1,4 +1,4 @@
-export type DbErrorKind = 'unique' | 'check' | 'foreign_key';
+export type DbErrorKind = 'unique' | 'check' | 'foreign_key' | 'data';
 
 interface MySqlLikeError {
   code?: string;
@@ -15,6 +15,8 @@ interface MySqlLikeError {
  * - ER_DUP_ENTRY (1062): unique constraint violation
  * - ER_CHECK_CONSTRAINT_VIOLATED (3819, MariaDB 4025): check constraint violation
  * - ER_NO_REFERENCED_ROW_2 (1452) / ER_ROW_IS_REFERENCED_2 (1451): foreign key violation
+ * - out of range (1264), too long (1406), truncated or wrong value (1265, 1366): a value that
+ *   does not fit its column; sending it again can never work
  */
 export function getDbErrorKind(err: unknown): DbErrorKind | null {
   if (typeof err !== 'object' || err === null) return null;
@@ -39,6 +41,18 @@ export function getDbErrorKind(err: unknown): DbErrorKind | null {
     ) {
       return 'foreign_key';
     }
+    if (
+      code === 'ER_WARN_DATA_OUT_OF_RANGE' ||
+      code === 'ER_DATA_TOO_LONG' ||
+      code === 'WARN_DATA_TRUNCATED' ||
+      code === 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD' ||
+      errno === 1264 ||
+      errno === 1406 ||
+      errno === 1265 ||
+      errno === 1366
+    ) {
+      return 'data';
+    }
   }
   return null;
 }
@@ -62,14 +76,13 @@ export function mapDatabaseError(
     return 'The operation failed because a referenced entity (such as a category, product, or user) does not exist.';
   }
 
-  if (typeof err === 'object' && err !== null) {
-    const message = (err as MySqlLikeError).message;
-    if (message) return message;
+  if (kind === 'data') {
+    return 'A number or piece of text is too large to save. Check the amounts and quantities.';
   }
 
-  if (err instanceof Error) {
-    return err.message;
-  }
+  // Our own messages pass through; raw database errors (with their SQL) never reach the screen.
+  const message = typeof err === 'object' && err !== null ? (err as MySqlLikeError).message : undefined;
+  if (message && !/^Failed query|sql|ER_[A-Z_]+/i.test(message)) return message;
 
   return fallbackMessage;
 }

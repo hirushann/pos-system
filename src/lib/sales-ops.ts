@@ -27,6 +27,7 @@ import { searchCheckoutParts, type CheckoutPartItem } from '@/src/data/checkout'
 import { and, eq, sql, inArray, asc } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import Decimal from 'decimal.js';
+import { maxChangeFor } from '@/src/lib/cash-payment';
 import { z } from 'zod';
 
 import { getDbErrorKind, mapDatabaseError } from '@/src/lib/db-errors';
@@ -348,6 +349,11 @@ export async function executeCompleteSale(
           );
         }
         const changeDec = tenderedDec.minus(totalDec);
+        if (changeDec.greaterThan(maxChangeFor(totalDec))) {
+          throw new Error(
+            `Cash given (Rs. ${tenderedDec.toFixed(2)}) is far more than the bill. Check the amount; a barcode may have been scanned into it.`,
+          );
+        }
         amountTenderedStr = tenderedDec.toFixed(2);
         changeGivenStr = changeDec.toFixed(2);
       } else {

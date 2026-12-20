@@ -10,7 +10,9 @@ import { db } from '@/src/db';
 import { user as userTable } from '@/src/db/auth-schema';
 import {
   brands,
+  cashUps,
   customers,
+  offlineRejectedBills,
   offlineSaleFlags,
   productBarcodes,
   productFitments,
@@ -31,6 +33,7 @@ import { parseInvoiceTemplate } from '@/src/lib/invoice-template';
 import { DEFAULT_SHOP } from '@/src/lib/shop-defaults';
 import { priceForLevel, type PriceLevel } from '@/src/lib/price-levels';
 import { OFFLINE_RECEIPT_PATTERN } from '@/src/lib/offline/sale-math';
+import { getColomboDateString } from '@/src/lib/dates';
 import type { OfflineSnapshot, SnapshotProduct, SyncResult } from '@/src/lib/offline/types';
 
 type Actor = { id: string; name?: string | null; role?: string | null };
@@ -267,7 +270,27 @@ function checkArithmetic(s: z.infer<typeof offlineSaleSchema>): string | null {
   return null;
 }
 
+/**
+ * Records one offline bill. A bill that can never be recorded (bad data, a part deleted since,
+ * a number already used) is kept for the owner on "Offline sales to check" and the till is told
+ * it may drop it (`kept`), so it can't sit on the PC forever or hold up the bills behind it.
+ */
 export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<SyncResult> {
+  const result = await recordOfflineSale(raw, syncedBy);
+  if (result.ok || !result.permanent) return result;
+  try {
+    await keepRejectedBill(raw, result.error ?? 'Could not be recorded.', syncedBy);
+    return { ...result, kept: true };
+  } catch {
+    // Couldn't keep it: the till holds on to it and shows the error, as before.
+    return result;
+  }
+}
+
+/** Days a bill may be older than when it was sent before its time is questioned. */
+const OLD_BILL_DAYS = 3;
+
+async function recordOfflineSale(raw: unknown, syncedBy: Actor): Promise<SyncResult> {
   const parsed = offlineSaleSchema.safeParse(raw);
   if (!parsed.success) {
     return { ok: false, permanent: true, error: parsed.error.issues[0]?.message ?? 'Invalid offline bill' };
@@ -297,13 +320,46 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
     return { ok: false, permanent: true, error: `Bill number ${s.receiptNumber} is already used by another sale.` };
   }
 
-  // The cashier who billed it; fall back to whoever is syncing if that login is gone
-  const [cashier] = await db.select({ id: userTable.id }).from(userTable).where(eq(userTable.id, s.cashierId));
-  const cashierId = cashier ? cashier.id : syncedBy.id;
+  // Flags worked out before the bill is written; added to the rest below.
+  const earlyFlags: Array<{ kind: OfflineFlagKind; detail: string }> = [];
+
+  // The cashier who billed it; fall back to whoever is syncing if that login is gone. The till
+  // says who billed it, so it is only believed up to the sender's own rights: a cashier's login
+  // can't file bills as the owner (which would also skip the discount limit).
+  const [cashier] = await db
+    .select({ id: userTable.id, name: userTable.name, role: userTable.role })
+    .from(userTable)
+    .where(eq(userTable.id, s.cashierId));
+  let cashierId = cashier ? cashier.id : syncedBy.id;
+  if (cashier && cashier.id !== syncedBy.id && cashier.role === 'owner' && syncedBy.role !== 'owner') {
+    cashierId = syncedBy.id;
+    const [sender] = await db.select({ name: userTable.name }).from(userTable).where(eq(userTable.id, syncedBy.id));
+    earlyFlags.push({
+      kind: 'cashier_changed',
+      detail: `Sent from ${sender?.name ?? 'a cashier'}'s login as billed by ${cashier.name} (owner). Recorded under ${sender?.name ?? 'the sender'}.`,
+    });
+  }
 
   // Keep the real bill time, but never in the future
   const billedAt = new Date(s.createdAt);
   const createdAt = billedAt.getTime() > Date.now() + 5 * 60_000 ? new Date() : billedAt;
+
+  // A bill dated on a day already closed at cash-up (or long ago) is missing from that day's count:
+  // a wrong PC clock, or a bill backdated to hide cash.
+  const billDay = getColomboDateString(createdAt);
+  const [closed] = await db.select({ id: cashUps.id }).from(cashUps).where(eq(cashUps.businessDate, billDay));
+  const daysOld = Math.floor((Date.now() - createdAt.getTime()) / 86_400_000);
+  if (closed) {
+    earlyFlags.push({
+      kind: 'bill_time',
+      detail: `Dated ${billDay}, a day already closed at cash-up, so that day's cash count did not include it. Check the till's clock.`,
+    });
+  } else if (daysOld > OLD_BILL_DAYS) {
+    earlyFlags.push({
+      kind: 'bill_time',
+      detail: `Dated ${billDay}, ${daysOld} days before it was sent. If the internet was not out that long, check the till's clock.`,
+    });
+  }
 
   try {
     const result = await db.transaction(async (tx) => {
@@ -361,8 +417,25 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
         })
         .$returningId();
 
-      const flags: Array<{ kind: OfflineFlagKind; detail: string }> = [];
+      const flags: Array<{ kind: OfflineFlagKind; detail: string }> = [...earlyFlags];
       const stockAfter = new Map<number, number>();
+
+      // The price level the bill should have used: the customer's own, or retail for a walk-in
+      // (only the owner may give a walk-in garage or wholesale prices).
+      const [biller] = await tx.select({ role: userTable.role }).from(userTable).where(eq(userTable.id, cashierId));
+      const allowedLevel: PriceLevel = customer
+        ? (customer.priceLevel as PriceLevel)
+        : biller?.role === 'owner'
+          ? (s.priceLevel as PriceLevel)
+          : 'retail';
+      if (allowedLevel !== s.priceLevel) {
+        flags.push({
+          kind: 'price_level',
+          detail: customer
+            ? `Billed at ${s.priceLevel} prices; ${customer.name}'s price level is ${allowedLevel}.`
+            : `A walk-in customer was billed at ${s.priceLevel} prices by a cashier; walk-ins pay retail.`,
+        });
+      }
 
       for (const it of s.items) {
         const prod = byId.get(it.productId)!;
@@ -396,11 +469,11 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
         if (!prod.isActive) {
           flags.push({ kind: 'product_inactive', detail: `${prod.partNumber} (${prod.name}) was sold offline but is deactivated.` });
         }
-        const current = priceForLevel(prod, s.priceLevel as PriceLevel, defaults);
+        const current = priceForLevel(prod, allowedLevel, defaults);
         if (!new Decimal(current).equals(it.unitPrice)) {
           flags.push({
             kind: 'price_differs',
-            detail: `${prod.partNumber} was billed at Rs. ${new Decimal(it.unitPrice).toFixed(2)}; the ${s.priceLevel} price is now Rs. ${current}.`,
+            detail: `${prod.partNumber} was billed at Rs. ${new Decimal(it.unitPrice).toFixed(2)}; the ${allowedLevel} price is now Rs. ${current}.`,
           });
         }
       }
@@ -422,11 +495,11 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
         }
       }
 
-      if (s.discountType !== 'none' && !new Decimal(s.discount).isZero() && !new Decimal(s.subtotal).isZero()) {
-        const [who] = await tx.select({ role: userTable.role }).from(userTable).where(eq(userTable.id, cashierId));
+      // Judged on the discount given, whatever kind the till says it was
+      if (!new Decimal(s.discount).isZero() && !new Decimal(s.subtotal).isZero()) {
         const cap = new Decimal(shop?.cashierMaxDiscountPct ?? '5');
         const pct = new Decimal(s.discount).dividedBy(s.subtotal).times(100);
-        if (who?.role !== 'owner' && pct.greaterThan(cap.plus('0.01'))) {
+        if (biller?.role !== 'owner' && pct.greaterThan(cap.plus('0.01'))) {
           flags.push({
             kind: 'discount_over_limit',
             detail: `Discount of Rs. ${s.discount} (${pct.toFixed(1)}%) is over the cashier limit of ${cap.toString()}%.`,
@@ -446,6 +519,9 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
     return { ok: true, saleId: result.saleId, receiptNumber: s.receiptNumber };
   } catch (err) {
     if (err instanceof PermanentError) return { ok: false, permanent: true, error: err.message };
+    if (getDbErrorKind(err) === 'data') {
+      return { ok: false, permanent: true, error: mapDatabaseError(err, 'A value on this bill is too large to save.') };
+    }
     if (getDbErrorKind(err) === 'unique') {
       // Raced with another send of the same bill, or the number was taken meanwhile
       const again = await findByClientId(s.clientSaleId);
@@ -457,6 +533,95 @@ export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<Sy
 }
 
 class PermanentError extends Error {}
+
+/** Keeps a bill the server can't record, once (by its id), for the owner to deal with. */
+async function keepRejectedBill(raw: unknown, error: string, sentBy: Actor) {
+  const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+  const str = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  const clientSaleId = str(r.clientSaleId, 64) ?? crypto.randomUUID();
+  const receipt = str(r.receiptNumber, 32);
+  const when = typeof r.createdAt === 'string' && !Number.isNaN(Date.parse(r.createdAt)) ? new Date(r.createdAt) : null;
+  const values = {
+    clientSaleId,
+    receiptNumber: receipt,
+    tillCode: receipt ? (OFFLINE_RECEIPT_PATTERN.exec(receipt)?.[1] ?? null) : null,
+    billedAt: when,
+    total: str(r.total, 32),
+    paymentMethod: str(r.paymentMethod, 16),
+    customerName: str(r.customerName, 255),
+    cashierName: str(r.cashierName, 255),
+    error: error.slice(0, 2000),
+    payload: r,
+    sentBy: sentBy.id,
+  };
+  await db
+    .insert(offlineRejectedBills)
+    .values(values)
+    .onDuplicateKeyUpdate({ set: { error: values.error } });
+}
+
+export interface RejectedBillRow {
+  id: number;
+  receiptNumber: string | null;
+  tillCode: string | null;
+  billedAt: Date | null;
+  total: string | null;
+  paymentMethod: string | null;
+  customerName: string | null;
+  cashierName: string | null;
+  error: string;
+  items: Array<{ partNumber: string; productName: string; quantity: number; unitPrice: string; lineTotal: string }>;
+  createdAt: Date;
+  resolvedAt: Date | null;
+}
+
+export async function listRejectedBills(opts: { includeResolved?: boolean } = {}): Promise<RejectedBillRow[]> {
+  const rows = await db
+    .select()
+    .from(offlineRejectedBills)
+    .where(opts.includeResolved ? undefined : isNull(offlineRejectedBills.resolvedAt))
+    .orderBy(desc(offlineRejectedBills.createdAt))
+    .limit(200);
+  return rows.map((r) => {
+    const payload = (r.payload ?? {}) as { items?: unknown };
+    const items = Array.isArray(payload.items)
+      ? payload.items.map((it) => {
+          const i = (it ?? {}) as Record<string, unknown>;
+          return {
+            partNumber: String(i.partNumber ?? ''),
+            productName: String(i.productName ?? ''),
+            quantity: Number(i.quantity ?? 0),
+            unitPrice: String(i.unitPrice ?? ''),
+            lineTotal: String(i.lineTotal ?? ''),
+          };
+        })
+      : [];
+    return {
+      id: r.id,
+      receiptNumber: r.receiptNumber,
+      tillCode: r.tillCode,
+      billedAt: r.billedAt,
+      total: r.total,
+      paymentMethod: r.paymentMethod,
+      customerName: r.customerName,
+      cashierName: r.cashierName,
+      error: r.error,
+      items,
+      createdAt: r.createdAt,
+      resolvedAt: r.resolvedAt,
+    };
+  });
+}
+
+export async function resolveRejectedBill(id: number, actor: Actor): Promise<{ success: boolean; error?: string }> {
+  if (actor.role !== 'owner') return { success: false, error: 'Only the owner can mark these as dealt with.' };
+  const [res] = await db
+    .update(offlineRejectedBills)
+    .set({ resolvedAt: new Date(), resolvedBy: actor.id })
+    .where(and(eq(offlineRejectedBills.id, id), isNull(offlineRejectedBills.resolvedAt)));
+  if (!res.affectedRows) return { success: false, error: 'Already dealt with, or not found.' };
+  return { success: true };
+}
 
 async function findByClientId(clientSaleId: string) {
   const [row] = await db
@@ -478,12 +643,13 @@ async function flagOnce(saleId: number, kind: OfflineFlagKind, detail: string) {
 // Owner's "check these" list
 // ---------------------------------------------------------------------------
 
+/** Open flags plus refused bills not yet dealt with: what the owner still has to look at. */
 export async function countOpenOfflineFlags(): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`COUNT(*)` })
-    .from(offlineSaleFlags)
-    .where(isNull(offlineSaleFlags.resolvedAt));
-  return Number(row?.n ?? 0);
+  const [[row], [rejected]] = await Promise.all([
+    db.select({ n: sql<number>`COUNT(*)` }).from(offlineSaleFlags).where(isNull(offlineSaleFlags.resolvedAt)),
+    db.select({ n: sql<number>`COUNT(*)` }).from(offlineRejectedBills).where(isNull(offlineRejectedBills.resolvedAt)),
+  ]);
+  return Number(row?.n ?? 0) + Number(rejected?.n ?? 0);
 }
 
 export interface OfflineFlagRow {

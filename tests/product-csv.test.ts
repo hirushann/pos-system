@@ -67,6 +67,20 @@ describe('product CSV reader', () => {
     expect(rows[0].price).toBe('2500.50');
   });
 
+  it('reads decimal commas (as Excel writes them in many regions) without making prices 100 times too high', () => {
+    const semi = parseProductCsv(
+      [HEADER.replace(/,/g, ';'), 'A-1;N;PN;C;;;;;1250,50;2500,5;1.200;;;;', 'A-2;N2;PN2;C;;;;;1.250,75;2.500;;;;;'].join('\n'),
+    );
+    expect(semi.rows[0]).toMatchObject({ costPrice: '1250.50', price: '2500.50' });
+    expect(semi.rows[0].errors.join(' ')).toMatch(/Stock/); // 1.200 stock is ambiguous: refused, not guessed
+    expect(semi.rows[1].costPrice).toBe('1250.75');
+    expect(semi.rows[1].errors.join(' ')).toMatch(/Selling price/); // 2.500: 2.5 or 2500? refused
+
+    const { rows } = parse('A-1,N,PN,C,,,,,"1250,500","1,250",,,,,');
+    expect(rows[0].errors.join(' ')).toMatch(/Cost price/);
+    expect(rows[0].price).toBe('1250.00');
+  });
+
   it('treats an empty SKU as a new product (the SKU is generated later), and the SKU column as optional', () => {
     const blank = parse(',New part,PN,Cat,,,,,10,20,,,,,');
     expect(blank.rows[0].errors).toEqual([]);

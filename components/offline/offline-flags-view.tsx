@@ -9,9 +9,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { renameTillAction, resolveOfflineFlagAction } from '@/src/actions/offline';
+import { renameTillAction, resolveOfflineFlagAction, resolveRejectedBillAction } from '@/src/actions/offline';
 import { formatLKR } from '@/src/lib/money';
-import type { OfflineFlagRow } from '@/src/lib/offline-ops';
+import type { OfflineFlagRow, RejectedBillRow } from '@/src/lib/offline-ops';
 import type { OfflineFlagKind } from '@/src/db/schema';
 
 const KIND_LABELS: Record<OfflineFlagKind, string> = {
@@ -21,6 +21,9 @@ const KIND_LABELS: Record<OfflineFlagKind, string> = {
   product_inactive: 'Part switched off',
   discount_over_limit: 'Discount over limit',
   printed_number_differs: 'Printed number differs',
+  cashier_changed: 'Cashier changed',
+  price_level: 'Wrong price level',
+  bill_time: 'Bill date',
 };
 
 const when = (d: Date | string) =>
@@ -103,6 +106,79 @@ export function OfflineFlagsView({ flags, showAll }: { flags: OfflineFlagRow[]; 
           </TableBody>
         </Table>
       )}
+    </div>
+  );
+}
+
+/** Bills a till made offline that the server could not record: the customer was charged, the shop has no record. */
+export function RejectedBillsView({ bills }: { bills: RejectedBillRow[] }) {
+  const router = useRouter();
+  const [busy, setBusy] = React.useState<number | null>(null);
+  if (bills.length === 0) return null;
+
+  const resolve = async (id: number) => {
+    if (!confirm('Mark this bill as dealt with? Do this after entering it by hand (or deciding it needs nothing).')) return;
+    setBusy(id);
+    try {
+      const res = await resolveRejectedBillAction(id);
+      if (!res.success) toast.error(res.error ?? 'Could not mark it');
+      else {
+        toast.success('Marked as dealt with');
+        router.refresh();
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-destructive/40 bg-card">
+      <div className="border-b px-4 py-3">
+        <h2 className="font-semibold text-destructive">Bills that could not be recorded</h2>
+        <p className="text-xs text-muted-foreground">
+          These were billed (and paid) at a till while it was offline, but the server could not save them, so they are
+          not in sales or stock. Enter each one again at the till if needed, then mark it as dealt with.
+        </p>
+      </div>
+      <ul className="divide-y">
+        {bills.map((b) => (
+          <li key={b.id} className="space-y-2 px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <span className="font-mono font-semibold">{b.receiptNumber ?? 'No bill number'}</span>
+                <span className="text-xs text-muted-foreground">
+                  {' '}
+                  · {b.billedAt ? when(b.billedAt) : 'time unknown'} · {b.tillCode ?? 'till ?'} · {b.cashierName ?? 'cashier ?'}
+                  {b.customerName && ` · ${b.customerName}`}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono">
+                  {b.total ? formatLKR(b.total) : '—'} {b.paymentMethod && <span className="text-xs uppercase text-muted-foreground">{b.paymentMethod}</span>}
+                </span>
+                {b.resolvedAt ? (
+                  <span className="text-xs text-muted-foreground">Dealt with</span>
+                ) : (
+                  <Button size="sm" variant="outline" disabled={busy === b.id} onClick={() => resolve(b.id)} className="gap-1.5">
+                    {busy === b.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                    Dealt with
+                  </Button>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-destructive">Why: {b.error}</p>
+            {b.items.length > 0 && (
+              <ul className="text-xs text-muted-foreground">
+                {b.items.map((it, i) => (
+                  <li key={i} className="font-mono">
+                    {it.quantity} × {it.partNumber} {it.productName} @ {it.unitPrice} = {it.lineTotal}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

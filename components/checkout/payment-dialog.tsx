@@ -118,7 +118,9 @@ export function PaymentDialog({
             ? 'Enter the cash given by the customer first.'
             : paymentState.status === 'invalid'
               ? 'Enter a valid amount, for example 5000 or 5000.50.'
-              : `Amount tendered must be at least ${formatLKR(total)}. Short by ${formatLKR(paymentState.shortAmount)}.`,
+              : paymentState.status === 'too_much'
+                ? `That would be ${formatLKR(paymentState.changeDue)} change. Check the cash given.`
+                : `Amount tendered must be at least ${formatLKR(total)}. Short by ${formatLKR(paymentState.shortAmount)}.`,
         );
         tenderedInputRef.current?.focus();
         return;
@@ -352,6 +354,13 @@ export function PaymentDialog({
                 <div className="rounded-lg bg-destructive/10 border border-destructive/30 p-3 flex items-center gap-2 text-destructive">
                   <AlertCircle className="h-5 w-5 shrink-0" />
                   <span className="text-sm font-medium">Enter a valid amount, e.g. 5000 or 5000.50</span>
+                </div>
+              ) : paymentState.status === 'too_much' ? (
+                <div className="rounded-lg bg-destructive/10 border border-destructive/30 p-3 flex items-center gap-2 text-destructive">
+                  <AlertCircle className="h-5 w-5 shrink-0" />
+                  <span className="text-sm font-medium">
+                    {formatLKR(paymentState.tendered)} is far more than the bill. Check the cash given (was a barcode scanned here?).
+                  </span>
                 </div>
               ) : (
                 <div className="rounded-lg bg-destructive/10 border border-destructive/30 p-3 flex items-center justify-between text-destructive">

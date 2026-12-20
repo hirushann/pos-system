@@ -180,8 +180,22 @@ export function normalizeHeader(header: string): string {
 /** Case-insensitive key for matching names / SKUs (the database compares the same way). */
 export const matchKey = (value: string) => value.trim().toLowerCase();
 
+/**
+ * Reads an amount the way spreadsheets write it. Commas are only thousands separators when
+ * they group digits in threes (1,250 or 12,500.50); a comma before 1-2 final digits is a
+ * decimal comma, as Excel writes them in many regions (1250,50 = 1250.50, never 125050).
+ * Anything else (1250,500) is refused rather than guessed.
+ */
+export function normaliseAmount(raw: string): string {
+  const t = raw.trim().replace(/^rs\.?\s*/i, '').replace(/\s+/g, '');
+  if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) return t.replace(/,/g, '');
+  if (/^\d+,\d{1,2}$/.test(t)) return t.replace(',', '.');
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(t)) return t.replace(/\./g, '').replace(',', '.');
+  return t;
+}
+
 function parseMoney(raw: string): string | null {
-  const cleaned = raw.trim().replace(/^rs\.?\s*/i, '').replace(/,/g, '').trim();
+  const cleaned = normaliseAmount(raw);
   if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
   const value = new Decimal(cleaned);
   if (value.greaterThan(MAX_PRICE)) return null;
@@ -189,7 +203,9 @@ function parseMoney(raw: string): string | null {
 }
 
 function parseWholeNumber(raw: string): number | null {
-  const cleaned = raw.trim().replace(/,/g, '');
+  const t = raw.trim();
+  // 1,200 is twelve hundred; 10,5 is not a whole number
+  const cleaned = /^\d{1,3}(,\d{3})+$/.test(t) ? t.replace(/,/g, '') : t;
   if (!/^\d+(\.0+)?$/.test(cleaned)) return null;
   const value = parseInt(cleaned, 10);
   return value <= MAX_INT ? value : null;

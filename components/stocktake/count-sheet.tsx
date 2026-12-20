@@ -77,7 +77,7 @@ export function CountSheet({
   };
 
   const apply = async () => {
-    if (!confirm(`Apply the counts? Stock of the ${counted} counted parts will be set to what you counted. Parts you did not count are not changed.`)) return;
+    if (!confirm(`Apply the counts? Each of the ${counted} counted parts is corrected by the difference found when it was counted; sales made since are kept. Parts you did not count are not changed.`)) return;
     setBusy(true);
     const res = await completeStockTake(takeId);
     setBusy(false);
@@ -139,20 +139,21 @@ export function CountSheet({
             <TableRow className="bg-muted/40 text-xs">
               <TableHead>Rack / Bin</TableHead>
               <TableHead>Part</TableHead>
-              <TableHead className="text-right">On system</TableHead>
+              {isOwner && <TableHead className="text-right">On system</TableHead>}
               <TableHead className="w-32 text-right">Counted</TableHead>
-              <TableHead className="w-24 text-right">Difference</TableHead>
+              {isOwner && <TableHead className="w-24 text-right">Difference</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody className="text-xs">
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">No parts here.</TableCell>
+                <TableCell colSpan={isOwner ? 5 : 3} className="py-8 text-center text-muted-foreground">No parts here.</TableCell>
               </TableRow>
             )}
             {rows.map((r) => {
               const v = values[r.productId] ?? '';
-              const diff = v.trim() === '' || Number.isNaN(Number(v)) ? null : Number(v) - r.systemQty;
+              const diff =
+                r.systemQty === null || v.trim() === '' || Number.isNaN(Number(v)) ? null : Number(v) - r.systemQty;
               const st = state[r.productId];
               return (
                 <TableRow key={r.productId}>
@@ -164,7 +165,7 @@ export function CountSheet({
                       {r.brandName && ` · ${r.brandName}`}
                     </div>
                   </TableCell>
-                  <TableCell className="text-right font-mono">{r.systemQty} {r.unit}</TableCell>
+                  {isOwner && <TableCell className="text-right font-mono">{r.systemQty} {r.unit}</TableCell>}
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {st === 'saving' && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
@@ -186,9 +187,11 @@ export function CountSheet({
                       />
                     </div>
                   </TableCell>
-                  <TableCell className={`text-right font-mono font-semibold ${diff === null || diff === 0 ? 'text-muted-foreground' : diff < 0 ? 'text-destructive' : 'text-emerald-600'}`}>
-                    {diff === null ? '' : diff > 0 ? `+${diff}` : diff}
-                  </TableCell>
+                  {isOwner && (
+                    <TableCell className={`text-right font-mono font-semibold ${diff === null || diff === 0 ? 'text-muted-foreground' : diff < 0 ? 'text-destructive' : 'text-emerald-600'}`}>
+                      {diff === null ? '' : diff > 0 ? `+${diff}` : diff}
+                    </TableCell>
+                  )}
                 </TableRow>
               );
             })}
@@ -204,8 +207,9 @@ export function CountSheet({
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Counts save as you type (press Enter to move down). The difference is checked again against live stock when
-        the owner applies, so sales made while counting are taken into account.
+        Count what is on the shelf; counts save as you type (press Enter to move down). Each count is compared with
+        the system at the moment you save it, so sales made after a shelf is counted are not undone when the owner
+        applies. Count a shelf in one go, while nobody is selling from it.
       </p>
     </div>
   );

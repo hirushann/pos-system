@@ -51,7 +51,19 @@ export interface CustomerDetailProps {
   isOwner: boolean;
 }
 
-function PaymentDialog({ customerId, owes, open, onOpenChange }: { customerId: number; owes: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+function PaymentDialog({
+  customerId,
+  owes,
+  open,
+  onOpenChange,
+  isOwner,
+}: {
+  customerId: number;
+  owes: string;
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  isOwner: boolean;
+}) {
   const router = useRouter();
   const [amount, setAmount] = React.useState(owes);
   const [method, setMethod] = React.useState<'cash' | 'card' | 'cheque' | 'bank_transfer'>('cash');
@@ -88,15 +100,27 @@ function PaymentDialog({ customerId, owes, open, onOpenChange }: { customerId: n
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="cash">Cash</SelectItem>
-                <SelectItem value="card">Card</SelectItem>
-                <SelectItem value="cheque">Cheque</SelectItem>
-                <SelectItem value="bank_transfer">Bank transfer</SelectItem>
+                {isOwner && <SelectItem value="card">Card</SelectItem>}
+                {isOwner && <SelectItem value="cheque">Cheque</SelectItem>}
+                {isOwner && <SelectItem value="bank_transfer">Bank transfer</SelectItem>}
               </SelectContent>
             </Select>
+            {!isOwner && (
+              <p className="text-xs text-muted-foreground">
+                Card, cheque and bank transfer payments are recorded by the owner.
+              </p>
+            )}
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="p-ref">Reference (cheque no., slip no.)</Label>
-            <Input id="p-ref" value={reference} onChange={(e) => setReference(e.target.value)} />
+            <Label htmlFor="p-ref">
+              Reference (cheque no., slip no.){method === 'cheque' || method === 'bank_transfer' ? ' *' : ''}
+            </Label>
+            <Input
+              id="p-ref"
+              value={reference}
+              required={method === 'cheque' || method === 'bank_transfer'}
+              onChange={(e) => setReference(e.target.value)}
+            />
           </div>
           <DialogFooter>
             <Button type="submit" disabled={busy} className="gap-1.5">
@@ -195,11 +219,17 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
                     <>
                       {l.method === 'credit' ? 'Sale on credit' : `Sale (${METHOD_LABEL[l.method] ?? l.method})`}
                       {l.voided && <Badge variant="destructive" className="ml-1.5 text-[10px]">Voided</Badge>}
+                      {l.bounced && !l.voided && (
+                        <Badge variant="destructive" className="ml-1.5 text-[10px]">Cheque bounced: owed</Badge>
+                      )}
                     </>
                   ) : l.kind === 'return' ? (
                     l.method === 'credit' ? 'Return (off the balance)' : `Return (refunded, ${METHOD_LABEL[l.method] ?? l.method})`
                   ) : (
-                    `Payment (${METHOD_LABEL[l.method] ?? l.method})`
+                    <>
+                      Payment ({METHOD_LABEL[l.method] ?? l.method})
+                      {l.by && <span className="text-muted-foreground"> · by {l.by}</span>}
+                    </>
                   )}
                 </TableCell>
                 <TableCell className="font-mono">
@@ -209,7 +239,7 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
                     l.reference || '-'
                   )}
                 </TableCell>
-                <TableCell className={`text-right font-mono ${l.kind === 'payment' || (l.kind === 'return' && l.method === 'credit') ? 'text-emerald-600 dark:text-emerald-400' : l.method === 'credit' ? 'font-semibold' : 'text-muted-foreground'}`}>
+                <TableCell className={`text-right font-mono ${l.kind === 'payment' || (l.kind === 'return' && l.method === 'credit') ? 'text-emerald-600 dark:text-emerald-400' : l.method === 'credit' || l.bounced ? 'font-semibold' : 'text-muted-foreground'}`}>
                   {formatAmount(l.amount)}
                 </TableCell>
                 <TableCell>
@@ -225,10 +255,11 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
         </Table>
       </div>
       <p className="text-xs text-muted-foreground">
-        Only sales on credit add to what the customer owes, and their returns come off it. Other sales and cash refunds are listed for reference.
+        Sales on credit, and cheque sales whose cheque bounced, add to what the customer owes; credit returns come off
+        it. Other sales and cash refunds are listed for reference.
       </p>
 
-      <PaymentDialog key={balance} customerId={customer.id} owes={balance} open={paying} onOpenChange={setPaying} />
+      <PaymentDialog key={balance} customerId={customer.id} owes={balance} open={paying} onOpenChange={setPaying} isOwner={isOwner} />
       {isOwner && (
         <CustomerFormDialog
           open={editing}

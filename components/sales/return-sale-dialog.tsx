@@ -18,10 +18,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { createReturn } from '@/src/actions/sales';
 import { formatLKR } from '@/src/lib/money';
 import type { SaleDetail } from '@/src/data/sales';
+import { allowedRefundMethods, REFUND_LABEL, type RefundMethod } from '@/src/lib/refund-rules';
 
 interface ReturnSaleDialogProps {
   open: boolean;
@@ -29,16 +29,20 @@ interface ReturnSaleDialogProps {
   sale: SaleDetail;
   /** Quantity already returned per sale item id. */
   returnedQty: Map<number, number>;
+  isOwner: boolean;
 }
 
 type LineState = { qty: string; restock: boolean };
 
-export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: ReturnSaleDialogProps) {
+export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty, isOwner }: ReturnSaleDialogProps) {
   const router = useRouter();
   const [lines, setLines] = React.useState<Record<number, LineState>>({});
-  type RefundMethod = 'cash' | 'card' | 'credit';
-  const isCreditSale = sale.paymentMethod === 'Credit';
-  const [refundMethod, setRefundMethod] = React.useState<RefundMethod>('cash');
+  const allowed = allowedRefundMethods(sale.paymentMethod, sale.chequeStatus, {
+    isOwner,
+    hasCustomer: sale.customerId !== null,
+  });
+  const firstMethod: RefundMethod = allowed.methods[0] ?? 'cash';
+  const [refundMethod, setRefundMethod] = React.useState<RefundMethod>(firstMethod);
   const [reason, setReason] = React.useState('');
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -47,13 +51,13 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
     if (!open) return;
     const timer = setTimeout(() => {
       setLines({});
-      // A credit sale's return always comes off what the customer owes
-      setRefundMethod(sale.paymentMethod === 'Credit' ? 'credit' : sale.paymentMethod === 'Card' ? 'card' : 'cash');
+      // The refund goes back the way the money came in
+      setRefundMethod(firstMethod);
       setReason('');
       setError(null);
     }, 0);
     return () => clearTimeout(timer);
-  }, [open, sale.paymentMethod]);
+  }, [open, firstMethod]);
 
   const left = (itemId: number, sold: number) => sold - (returnedQty.get(itemId) ?? 0);
   const lineOf = (id: number): LineState => lines[id] ?? { qty: '', restock: true };
@@ -164,7 +168,7 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
                         <Switch
                           aria-label={`Put ${item.partNumber} back in stock`}
                           checked={line.restock}
-                          disabled={remaining <= 0}
+                          disabled={remaining <= 0 || !isOwner}
                           onCheckedChange={(v) => setLine(item.id, { restock: v })}
                         />
                       </td>
@@ -175,29 +179,27 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
             </table>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Switch off &quot;Back to stock&quot; for damaged items: they are refunded but not put back on the shelf.
+            {isOwner
+              ? 'Switch off "Back to stock" for damaged items: they are refunded but not put back on the shelf.'
+              : 'Returned items go back to stock. If an item is damaged, ask the owner to take it back instead.'}
           </p>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Refund by</Label>
-              {isCreditSale ? (
+              {allowed.methods.length === 0 ? (
+                <p className="text-xs text-destructive">{allowed.reason}</p>
+              ) : allowed.methods[0] === 'credit' ? (
                 <p className="text-xs text-muted-foreground">
-                  Credit sale: the refund comes off what the customer owes. No money is paid out.
+                  The refund comes off what the customer owes. No money is paid out.
                 </p>
               ) : (
-                <RadioGroup
-                  value={refundMethod}
-                  onValueChange={(v) => setRefundMethod(v as RefundMethod)}
-                  className="flex gap-4"
-                >
-                  <Label className="flex items-center gap-2 text-xs font-normal">
-                    <RadioGroupItem value="cash" /> Cash from the drawer
-                  </Label>
-                  <Label className="flex items-center gap-2 text-xs font-normal">
-                    <RadioGroupItem value="card" /> Card reversal
-                  </Label>
-                </RadioGroup>
+                <p className="text-xs font-medium">
+                  {REFUND_LABEL[allowed.methods[0]]}
+                  <span className="block font-normal text-muted-foreground">
+                    The same way the customer paid ({sale.paymentMethod.toLowerCase()}).
+                  </span>
+                </p>
               )}
             </div>
             <div className="rounded-lg bg-muted/40 p-3 text-right">
@@ -234,7 +236,7 @@ export function ReturnSaleDialog({ open, onOpenChange, sale, returnedQty }: Retu
             <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting || chosen.length === 0} className="gap-1.5">
+            <Button type="submit" disabled={isSubmitting || chosen.length === 0 || allowed.methods.length === 0} className="gap-1.5">
               {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />}
               <span>{isSubmitting ? 'Recording...' : 'Record Return'}</span>
             </Button>

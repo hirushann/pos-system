@@ -19,12 +19,14 @@ import { searchCheckoutParts } from '@/src/data/checkout';
 import { getPaginatedProducts } from '@/src/data/products';
 import { getDailySalesReport, getSalesByCashier } from '@/src/data/reports';
 import { getColomboDateString } from '@/src/lib/dates';
+import { searchLocalCustomers } from '@/src/lib/offline/search';
+import { setSaleChequeStatusOp } from '@/src/lib/sale-cheque';
 import { resetTestDatabase, TEST_OWNER, TEST_CASHIER, type TestSeedData } from './test-helper';
 
 const cashSale = (productId: number, qty: number, extra: Record<string, unknown> = {}) => ({
   items: [{ productId, quantity: qty }],
   paymentMethod: 'cash' as const,
-  amountTendered: '100000',
+  amountTendered: '50000',
   discountType: 'none' as const,
   discountValue: '0',
   ...extra,
@@ -259,11 +261,83 @@ describe('customers, price levels and credit sales (pos_test)', () => {
     expect(figures.cashReceived).toBe('3000.00');
 
     // expected = float 2000 + cash sales 7000 + cash received 3000 - refunds 0
-    const closed = await executeCloseCashUp({ openingFloat: '2000', countedCash: '12000' }, TEST_CASHIER, today);
+    const closed = await executeCloseCashUp({ openingFloat: '2000', countedCash: '12000' }, TEST_OWNER, today);
     expect(closed.success).toBe(true);
     expect(closed.data!.cashReceived).toBe('3000.00');
     expect(closed.data!.expectedCash).toBe('12000.00');
     expect(closed.data!.difference).toBe('0.00');
+  });
+});
+
+describe('customer payments, phone numbers and bounced cheques (pos_test)', () => {
+  let seed: TestSeedData;
+  beforeEach(async () => {
+    seed = await resetTestDatabase();
+  });
+
+  it('a cashier records cash payments only; cheque and transfer need a reference; the history shows who', async () => {
+    const id = await garage();
+    expect((await executeCompleteSale(creditSale(seed.product1Id, 2, id), TEST_OWNER)).success).toBe(true);
+
+    const fake = await recordCustomerPaymentOp({ customerId: id, amount: '5000', method: 'bank_transfer', reference: 'slip 1' }, TEST_CASHIER);
+    expect(fake.success).toBe(false);
+    expect(fake.error).toMatch(/cash payments only/);
+    expect(await balance(id)).not.toBe('0.00');
+
+    const noRef = await recordCustomerPaymentOp({ customerId: id, amount: '1000', method: 'cheque' }, TEST_OWNER);
+    expect(noRef.fieldErrors?.reference).toBeDefined();
+
+    expect((await recordCustomerPaymentOp({ customerId: id, amount: '1000', method: 'cash' }, TEST_CASHIER)).success).toBe(true);
+    expect((await recordCustomerPaymentOp({ customerId: id, amount: '2000', method: 'bank_transfer', reference: 'TT-77' }, TEST_OWNER)).success).toBe(true);
+
+    const detail = await getCustomerDetail(id);
+    const payments = detail!.ledger.filter((l) => l.kind === 'payment').map((l) => l.by).sort();
+    expect(payments).toEqual([TEST_CASHIER.name, TEST_OWNER.name].sort());
+  });
+
+  it('matches phone numbers however they are typed, and refuses the same number twice', async () => {
+    const res = await createCustomerOp({ name: 'Dash Dinesh', phone: '077-123 4567' }, TEST_CASHIER);
+    expect(res.success).toBe(true);
+
+    for (const typed of ['0771234567', '+94 77 123 4567', '77 1234567']) {
+      expect((await listCustomers({ search: typed })).map((c) => c.name)).toEqual(['Dash Dinesh']);
+    }
+    const local = [{ name: 'Dash Dinesh', phone: '077-123 4567' }, { name: 'Other', phone: '0711111111' }];
+    expect(searchLocalCustomers(local, '0771234567').map((c) => c.name)).toEqual(['Dash Dinesh']);
+
+    const twin = await createCustomerOp({ name: 'Dinesh again', phone: '+94771234567' }, TEST_CASHIER);
+    expect(twin.success).toBe(false);
+    expect(twin.fieldErrors?.phone).toMatch(/Dash Dinesh/);
+
+    const other = await createCustomerOp({ name: 'Nuwan', phone: '0719999999' }, TEST_OWNER);
+    const clash = await updateCustomerOp(other.data!.id, { name: 'Nuwan', phone: '0771234567' }, TEST_OWNER);
+    expect(clash.success).toBe(false);
+    // Saving a customer with their own number is fine
+    expect((await updateCustomerOp(res.data!.id, { name: 'Dash Dinesh', phone: '0771234567' }, TEST_OWNER)).success).toBe(true);
+  });
+
+  it('a bounced cheque sale is owed again and shows as bounced in the history', async () => {
+    const id = await garage();
+    const sale = await executeCompleteSale(
+      {
+        ...cashSale(seed.product1Id, 1, { customerId: id }),
+        paymentMethod: 'cheque',
+        amountTendered: null,
+        chequeNumber: '000777',
+        chequeBank: 'HNB',
+        chequeDate: getColomboDateString(),
+      },
+      TEST_CASHIER,
+    );
+    expect(sale.success).toBe(true);
+    expect(await balance(id)).toBe('0.00');
+
+    await setSaleChequeStatusOp(sale.data!.saleId, 'bounced', TEST_OWNER);
+    const owed = await balance(id);
+    expect(Number(owed)).toBeGreaterThan(0);
+    const detail = await getCustomerDetail(id);
+    expect(detail!.ledger.find((l) => l.kind === 'sale')?.bounced).toBe(true);
+    expect(detail!.balance).toBe(owed);
   });
 });
 

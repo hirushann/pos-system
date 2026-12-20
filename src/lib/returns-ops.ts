@@ -7,6 +7,8 @@ import { products, saleItems, saleReturnItems, saleReturns, sales, stockMovement
 import { user } from '@/src/db/auth-schema';
 import { requireUser } from '@/src/lib/auth-guards';
 import type { ServerActionResult } from '@/src/lib/sales-ops';
+import { getColomboDateString } from '@/src/lib/dates';
+import { allowedRefundMethods } from '@/src/lib/refund-rules';
 
 /*
  * Customer returns. A return gives back some (or all) of a sale's items and refunds the
@@ -16,6 +18,10 @@ import type { ServerActionResult } from '@/src/lib/sales-ops';
  *
  * A credit sale's return is never paid out: it comes off what the customer owes
  * (refund method 'credit'), which src/lib/customer-ops.ts subtracts from the balance.
+ * The refund goes back the way the money came in (src/lib/refund-rules.ts).
+ *
+ * A cashier may return only their own sales, made today, and only back to stock: writing
+ * items off as damaged (not back to stock) is the owner's call.
  */
 
 const returnInputSchema = z.object({
@@ -68,18 +74,30 @@ export async function executeCreateReturn(
       // 1. Lock the sale: two returns on the same sale run one after the other
       const [sale] = await tx.select().from(sales).where(eq(sales.id, input.saleId)).for('update');
       if (!sale) throw new Error('Sale not found.');
-      if (currentUser.role !== 'owner' && sale.cashierId !== currentUser.id) {
-        throw new Error('Forbidden: cashiers can only return items from their own sales.');
+      const isOwner = currentUser.role === 'owner';
+      if (!isOwner && sale.cashierId !== currentUser.id) {
+        throw new Error('Forbidden: cashiers can only return items from their own sales. Ask the owner.');
+      }
+      if (!isOwner && getColomboDateString(sale.createdAt) !== getColomboDateString()) {
+        throw new Error('This sale was made on an earlier day. Only the owner can take back items from it.');
+      }
+      if (!isOwner && input.items.some((i) => !i.restock)) {
+        throw new Error('Only the owner can write items off as damaged. Put them back to stock, or ask the owner.');
       }
       if (sale.status === 'voided') {
         throw new Error('This sale was voided, so there is nothing left to return.');
       }
 
-      if ((sale.paymentMethod === 'credit') !== (input.refundMethod === 'credit')) {
+      const allowed = allowedRefundMethods(sale.paymentMethod, sale.chequeStatus, {
+        isOwner,
+        hasCustomer: sale.customerId !== null,
+      });
+      if (!allowed.methods.includes(input.refundMethod)) {
         throw new Error(
-          sale.paymentMethod === 'credit'
-            ? 'This was a credit sale: the return comes off what the customer owes.'
-            : 'Only credit sales can be refunded to the customer account.',
+          allowed.reason ??
+            (sale.paymentMethod === 'credit' || allowed.methods[0] === 'credit'
+              ? 'This return comes off what the customer owes. No money is paid out.'
+              : `This sale was paid by ${sale.paymentMethod}, so the refund must be by ${allowed.methods[0]}.`),
         );
       }
 

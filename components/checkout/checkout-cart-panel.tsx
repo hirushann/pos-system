@@ -22,6 +22,9 @@ import type { DiscountState } from './discount-dialog';
 import type { PriceLevel } from '@/src/lib/price-levels';
 import { PriceLevelBadge } from './customer-picker';
 
+/** Most of one part on a bill when stock can't be checked (offline). */
+const MAX_LINE_QTY = 9999;
+
 export interface CartLineItem {
   productId: number;
   name: string;
@@ -162,6 +165,7 @@ export function CheckoutCartPanel({
                   aria-label="Customer Name"
                   placeholder="Customer Name"
                   value={customerInfo.name}
+                  maxLength={100}
                   onChange={(e) =>
                     onUpdateCustomerInfo({ ...customerInfo, name: e.target.value })
                   }
@@ -175,6 +179,7 @@ export function CheckoutCartPanel({
                   aria-label="Customer Phone"
                   placeholder="Phone Number"
                   value={customerInfo.phone}
+                  maxLength={30}
                   onChange={(e) =>
                     onUpdateCustomerInfo({ ...customerInfo, phone: e.target.value })
                   }
@@ -188,6 +193,7 @@ export function CheckoutCartPanel({
                   aria-label="Vehicle Registration Number"
                   placeholder="Vehicle No (e.g. WP-CA-1234)"
                   value={customerInfo.vehicleNo}
+                  maxLength={30}
                   onChange={(e) =>
                     onUpdateCustomerInfo({ ...customerInfo, vehicleNo: e.target.value })
                   }
@@ -272,13 +278,14 @@ export function CheckoutCartPanel({
                   <Input
                     type="number"
                     min="1"
-                    max={allowOversell ? undefined : line.stockQty}
+                    max={allowOversell ? MAX_LINE_QTY : line.stockQty}
                     aria-label={`Quantity for ${line.name}`}
                     value={line.quantity}
                     onChange={(e) => {
                       const val = parseInt(e.target.value, 10);
                       if (!isNaN(val) && val >= 1) {
-                        onUpdateQuantity(line.productId, allowOversell ? val : Math.min(val, line.stockQty));
+                        // Offline the stock may be out of date, so allow more than it, but not a scanned barcode's worth
+                        onUpdateQuantity(line.productId, Math.min(val, allowOversell ? MAX_LINE_QTY : line.stockQty));
                       }
                     }}
                     className="h-7 w-12 text-center font-mono text-xs font-bold px-1"

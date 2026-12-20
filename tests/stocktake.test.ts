@@ -24,7 +24,7 @@ vi.mock('@/src/lib/auth-guards', async (importOriginal) => ({
 const cashSale = (productId: number, qty: number) => ({
   items: [{ productId, quantity: qty }],
   paymentMethod: 'cash' as const,
-  amountTendered: '100000',
+  amountTendered: '50000',
   discountType: 'none' as const,
   discountValue: '0',
 });
@@ -50,10 +50,14 @@ describe('stock-take (pos_test)', () => {
 
     const sheet = await getCountSheet(id, { show: 'uncounted' });
     expect(sheet.rows.map((r) => r.productId)).toEqual([seed.product3Id]);
+    expect(sheet.rows[0].systemQty).toBe(0);
     expect(sheet.countedTotal).toBe(2);
     expect(sheet.activeTotal).toBe(3);
+    // Staff count blind: the system figure is not sent to them
+    const blind = await getCountSheet(id, { blind: true });
+    expect(blind.rows.every((r) => r.systemQty === null)).toBe(true);
 
-    // A sale while counting: the difference is taken against stock at apply time.
+    // A sale after the shelf was counted (3 short then): applying must not undo it.
     const sale = await executeCompleteSale(cashSale(seed.product1Id, 1), TEST_CASHIER); // 10 -> 9
     expect(sale.success).toBe(true);
 
@@ -62,17 +66,21 @@ describe('stock-take (pos_test)', () => {
     expect(done.success).toBe(true);
     if (!done.success) return;
     expect(done.data!.adjusted).toBe(2);
-    expect(done.data!.missingValue).toBe('6000.00'); // 2 short x 3000 cost
+    expect(done.data!.missingValue).toBe('9000.00'); // 3 short x 3000 cost
     expect(done.data!.extraValue).toBe('4000.00'); // 1 extra x 4000 cost
 
     const [p1] = await db.select({ q: products.stockQty }).from(products).where(eq(products.id, seed.product1Id));
-    expect(p1.q).toBe(7);
+    expect(p1.q).toBe(6); // 9 after the sale, less the 3 found missing
+    const [p2] = await db.select({ q: products.stockQty }).from(products).where(eq(products.id, seed.product2Id));
+    expect(p2.q).toBe(2);
     const moves = await db.select().from(stockMovements).where(eq(stockMovements.reason, 'stocktake'));
-    expect(moves.map((m) => m.changeQty).sort()).toEqual([-2, 1]);
+    expect(moves.map((m) => m.changeQty).sort()).toEqual([-3, 1]);
+    expect(moves.find((m) => m.changeQty === -3)?.qtyAfter).toBe(6);
 
     const report = await getVarianceReport(id);
-    expect(report.differences[0].diff).toBe(-2);
-    expect(report.missingValue).toBe('6000.00');
+    expect(report.differences[0].diff).toBe(-3);
+    expect(report.differences[0].expectedQty).toBe(10);
+    expect(report.missingValue).toBe('9000.00');
     expect((await saveCountOp(TEST_CASHIER, id, seed.product1Id, 1)).success).toBe(false); // closed
   });
 

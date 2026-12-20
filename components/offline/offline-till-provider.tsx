@@ -6,6 +6,7 @@
  * sends them to the server, oldest first, once it is back.
  */
 import * as React from 'react';
+import { toast } from 'sonner';
 import { usePathname } from 'next/navigation';
 import Decimal from 'decimal.js';
 import {
@@ -72,7 +73,7 @@ export function useOptionalOfflineTill(): OfflineTillValue | null {
   return React.useContext(OfflineTillContext);
 }
 
-async function serverReachable(): Promise<boolean> {
+export async function serverReachable(): Promise<boolean> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 5_000);
   try {
@@ -176,13 +177,22 @@ export function OfflineTillProvider({ user, children }: { user: TillUser; childr
           sent++;
           continue;
         }
+        if (body?.permanent && body.kept) {
+          // The server can never record it, but kept it for the owner: drop it here so it can't
+          // sit on this PC forever.
+          await removeFromOutbox(entry.sale.clientSaleId);
+          toast.error(`Bill ${entry.sale.receiptNumber} could not be recorded (${body.error}). It was sent to the owner to check.`, {
+            duration: 10000,
+          });
+          continue;
+        }
         await updateOutboxEntry({
           ...entry,
           attempts: entry.attempts + 1,
           lastError: body?.error ?? `The server answered ${res.status}. Will try again.`,
           lastTriedAt: new Date().toISOString(),
         });
-        // A bill the server can't take stays in the outbox (shown with its error); the rest go on.
+        // A bill the server can't take (and couldn't keep) stays in the outbox with its error; the rest go on.
         // Server trouble (not that bill's fault): stop and try again later.
         if (!body?.permanent) break;
       }

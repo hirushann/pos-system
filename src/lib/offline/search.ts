@@ -3,6 +3,7 @@
  * src/data/checkout.ts (same fields, same filters, same ranking) so offline results match.
  */
 import type { SnapshotProduct, SnapshotVehicleMake } from './types';
+import { looksLikePhone, phoneKey } from '@/src/lib/phone';
 import { counterpartsOf, indexByPartNumber } from '@/src/lib/genuine';
 
 export interface LocalSearchParams {
@@ -98,6 +99,9 @@ export function lookupLocalBarcode(productsList: SnapshotProduct[], rawCode: str
 /** Registered customers on the local copy, like the checkout customer search (name or phone, 8 max). */
 export function searchLocalCustomers<T extends { name: string; phone: string | null }>(list: T[], rawQuery: string, limit = 8): T[] {
   const q = rawQuery.trim().toLowerCase();
-  const hits = q ? list.filter((c) => c.name.toLowerCase().includes(q) || has(c.phone, q)) : list;
+  const key = looksLikePhone(q) ? phoneKey(q) : null;
+  const hits = q
+    ? list.filter((c) => c.name.toLowerCase().includes(q) || has(c.phone, q) || (key !== null && phoneKey(c.phone).includes(key)))
+    : list;
   return [...hits].sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit);
 }

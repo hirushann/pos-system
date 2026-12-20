@@ -18,7 +18,9 @@ import {
 import { ModeToggle } from '@/components/mode-toggle';
 import { useSidebar } from '@/components/sidebar-context';
 import { authClient, useSession } from '@/src/lib/auth-client';
-import { forgetOfflineCopy } from '@/components/offline/offline-till-provider';
+import { toast } from 'sonner';
+import { forgetOfflineCopy, serverReachable, useOptionalOfflineTill } from '@/components/offline/offline-till-provider';
+import { listOutbox } from '@/src/lib/offline/store';
 
 export function AppHeader({ shopName }: { shopName: string }) {
   const router = useRouter();
@@ -28,7 +30,32 @@ export function AppHeader({ shopName }: { shopName: string }) {
   const user = session?.user;
   const isOwner = user?.role === 'owner';
 
+  const offline = useOptionalOfflineTill();
+
   const handleLogout = async () => {
+    // Signing out removes this till's offline copy, and signing back in needs the internet: with
+    // no internet that would stop offline billing on this PC until it comes back.
+    if (!(await serverReachable())) {
+      toast.error('No internet. Signing out now would stop offline billing on this till. Sign out when the internet is back.', {
+        duration: 8000,
+      });
+      return;
+    }
+    // Send any bills still waiting first, so they don't sit on this PC until the next sign-in.
+    try {
+      await offline?.syncNow();
+      const waiting = (await listOutbox()).length;
+      if (
+        waiting > 0 &&
+        !confirm(
+          `${waiting} offline bill${waiting === 1 ? ' has' : 's have'} not been sent yet. ${waiting === 1 ? 'It stays' : 'They stay'} on this PC and ${waiting === 1 ? 'is' : 'are'} sent after the next sign-in here. Sign out anyway?`,
+        )
+      ) {
+        return;
+      }
+    } catch {
+      // storage unavailable: nothing waiting that we could see
+    }
     await forgetOfflineCopy();
     await authClient.signOut();
     router.push('/login');

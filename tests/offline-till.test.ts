@@ -17,13 +17,26 @@ import {
 import { searchCheckoutParts } from '@/src/data/checkout';
 import { createCustomerOp, getCustomerBalance } from '@/src/lib/customer-ops';
 import { executeCompleteSale } from '@/src/lib/sales-ops';
-import { buildOfflineSnapshot, registerTill, resolveOfflineFlag, syncOfflineSale, countOpenOfflineFlags } from '@/src/lib/offline-ops';
+import {
+  buildOfflineSnapshot,
+  countOpenOfflineFlags,
+  listRejectedBills,
+  registerTill,
+  resolveOfflineFlag,
+  resolveRejectedBill,
+  syncOfflineSale,
+} from '@/src/lib/offline-ops';
+import { executeCloseCashUp } from '@/src/lib/cash-up-ops';
+import { getColomboDateString } from '@/src/lib/dates';
 import { lookupLocalBarcode, searchLocalCustomers, searchLocalParts } from '@/src/lib/offline/search';
 import { computeOfflineSale, formatOfflineReceipt, nextOfflineSeq } from '@/src/lib/offline/sale-math';
 import { offlineReceiptData } from '@/src/lib/offline/receipt';
 import type { OfflineSale } from '@/src/lib/offline/types';
 import { resetTestDatabase, TEST_CASHIER, TEST_OWNER, type TestSeedData } from './test-helper';
 
+
+/** A bill time an hour ago: recent enough not to be questioned. */
+const RECENT = new Date(Math.floor((Date.now() - 3600_000) / 1000) * 1000).toISOString();
 
 /** An offline bill as the till would send it: one line, cash, at the given unit price. */
 function offlineSale(
@@ -40,7 +53,7 @@ function offlineSale(
     tillId: till.id,
     offlineSeq: seq,
     receiptNumber: formatOfflineReceipt(till.code, seq),
-    createdAt: '2026-12-10T04:30:00.000Z',
+    createdAt: RECENT,
     cashierId: TEST_CASHIER.id,
     cashierName: TEST_CASHIER.name,
     priceLevel: 'retail',
@@ -247,7 +260,7 @@ describe('offline till (pos_test)', () => {
     expect(first).toMatchObject({ ok: true, receiptNumber: `${till.code}-000007` });
     const [row] = await db.select().from(sales).where(eq(sales.id, first.saleId!));
     expect(row.receiptNumber).toBe(`${till.code}-000007`);
-    expect(row.createdAt.toISOString()).toBe('2026-12-10T04:30:00.000Z');
+    expect(row.createdAt.toISOString()).toBe(RECENT);
     expect(row).toMatchObject({ offline: true, tillId: till.id, syncedBy: TEST_OWNER.id, cashierId: TEST_CASHIER.id, total: '10000.00', changeGiven: '500.00' });
     expect(row.syncedAt).toBeInstanceOf(Date);
 
@@ -405,5 +418,101 @@ describe('offline till (pos_test)', () => {
     expect(r.sale.total).toBe('2501.00');
     expect(r.items[0]).toMatchObject({ quantity: 2, unitPrice: '1250.50', lineTotal: '2501.00' });
     expect(r.cashierName).toBe(TEST_CASHIER.name);
+  });
+});
+
+describe('offline sync does not take the till at its word (pos_test)', () => {
+  let seed: TestSeedData;
+  beforeEach(async () => {
+    seed = await resetTestDatabase();
+  });
+
+  it("a cashier's login can't file a bill as the owner's (and so skip the discount limit)", async () => {
+    const till = await registerTill(TEST_CASHIER);
+    const bill = offlineSale(till, 1, seed.product1Id, 2, '5000.00', {
+      cashierId: TEST_OWNER.id,
+      cashierName: TEST_OWNER.name,
+      discountType: 'percent',
+      discountValue: '20',
+      discount: '2000.00',
+      total: '8000.00',
+      amountTendered: '8000.00',
+    });
+    const res = await syncOfflineSale(bill, TEST_CASHIER);
+    expect(res.ok).toBe(true);
+    const [row] = await db.select().from(sales).where(eq(sales.id, res.saleId!));
+    expect(row.cashierId).toBe(TEST_CASHIER.id);
+    expect(await flagsOf(res.saleId!)).toEqual(['cashier_changed', 'discount_over_limit']);
+
+    // The owner sending their own bill is fine
+    const own = await syncOfflineSale({ ...bill, clientSaleId: crypto.randomUUID(), offlineSeq: 2, receiptNumber: formatOfflineReceipt(till.code, 2) }, TEST_OWNER);
+    expect(await flagsOf(own.saleId!)).toEqual([]);
+  });
+
+  it('judges a discount by the amount, whatever kind the till calls it', async () => {
+    const till = await registerTill(TEST_CASHIER);
+    const bill = offlineSale(till, 1, seed.product1Id, 2, '5000.00', {
+      discountType: 'none',
+      discount: '2000.00',
+      total: '8000.00',
+      amountTendered: '8000.00',
+    });
+    const res = await syncOfflineSale(bill, TEST_OWNER);
+    expect(await flagsOf(res.saleId!)).toEqual(['discount_over_limit']);
+  });
+
+  it("flags a walk-in billed at trade prices by a cashier, and a customer billed above their level", async () => {
+    const till = await registerTill(TEST_CASHIER);
+    const walkIn = await syncOfflineSale(offlineSale(till, 1, seed.product1Id, 1, '5000.00', { priceLevel: 'garage' }), TEST_OWNER);
+    expect(await flagsOf(walkIn.saleId!)).toEqual(['price_level']);
+
+    const c = await createCustomerOp({ name: 'Retail Ravi', priceLevel: 'retail' }, TEST_OWNER);
+    const cust = await syncOfflineSale(
+      offlineSale(till, 2, seed.product1Id, 1, '5000.00', { priceLevel: 'wholesale', customerId: c.data!.id, customerName: 'Retail Ravi' }),
+      TEST_OWNER,
+    );
+    expect(await flagsOf(cust.saleId!)).toEqual(['price_level']);
+
+    const ok = await syncOfflineSale(offlineSale(till, 3, seed.product1Id, 1, '5000.00'), TEST_OWNER);
+    expect(await flagsOf(ok.saleId!)).toEqual([]);
+  });
+
+  it('flags a bill dated on a day already closed at cash-up, or long before it was sent', async () => {
+    const till = await registerTill(TEST_CASHIER);
+    const yesterday = new Date(Date.now() - 86_400_000);
+    await executeCloseCashUp({ countedCash: '0' }, TEST_OWNER, getColomboDateString(yesterday));
+    const late = await syncOfflineSale(offlineSale(till, 1, seed.product1Id, 1, '5000.00', { createdAt: yesterday.toISOString() }), TEST_OWNER);
+    expect(late.ok).toBe(true);
+    expect(await flagsOf(late.saleId!)).toEqual(['bill_time']);
+
+    const old = await syncOfflineSale(
+      offlineSale(till, 2, seed.product1Id, 1, '5000.00', { createdAt: new Date(Date.now() - 10 * 86_400_000).toISOString() }),
+      TEST_OWNER,
+    );
+    expect(await flagsOf(old.saleId!)).toEqual(['bill_time']);
+  });
+
+  it("keeps a bill the server can never record for the owner, so the till can let it go", async () => {
+    const till = await registerTill(TEST_CASHIER);
+    const bad = offlineSale(till, 1, seed.product1Id, 1, '5000.00', { total: '4000.00', customerName: 'Kamal' });
+    const res = await syncOfflineSale(bad, TEST_CASHIER);
+    expect(res).toMatchObject({ ok: false, permanent: true, kept: true });
+    // Sent again: still kept once
+    expect(await syncOfflineSale(bad, TEST_CASHIER)).toMatchObject({ kept: true });
+
+    const kept = await listRejectedBills();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ receiptNumber: `${till.code}-000001`, tillCode: till.code, total: '4000.00', customerName: 'Kamal' });
+    expect(kept[0].error).toMatch(/Total/);
+    expect(kept[0].items[0]).toMatchObject({ quantity: 1, unitPrice: '5000.00' });
+    expect(await countOpenOfflineFlags()).toBe(1);
+
+    expect(await resolveRejectedBill(kept[0].id, TEST_CASHIER)).toMatchObject({ success: false });
+    expect(await resolveRejectedBill(kept[0].id, TEST_OWNER)).toMatchObject({ success: true });
+    expect(await listRejectedBills()).toHaveLength(0);
+    expect(await countOpenOfflineFlags()).toBe(0);
+
+    // A bill that only failed for now (not permanent) is not kept
+    expect(await db.select().from(sales)).toHaveLength(0);
   });
 });

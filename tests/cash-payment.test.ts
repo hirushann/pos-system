@@ -16,6 +16,15 @@ describe('cash payment balance', () => {
     }
   });
 
+  it('refuses cash far more than the bill (a barcode scanned into the box, a typo)', () => {
+    expect(calc('10002000').status).toBe('too_much');
+    expect(calc('10002000').isValid).toBe(false);
+    expect(calc('53461').status).toBe('ok'); // 50,000 change is still fine
+    expect(calc('53461.01').status).toBe('too_much');
+    // A big bill may be paid with up to twice its amount
+    expect(computeCashPayment('240000', new Decimal('120000')).status).toBe('ok');
+  });
+
   it('calculates the balance to give back', () => {
     const s = calc('5000');
     expect(s.status).toBe('ok');

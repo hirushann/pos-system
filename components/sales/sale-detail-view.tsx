@@ -372,6 +372,7 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
           onOpenChange={setIsReturnDialogOpen}
           sale={sale}
           returnedQty={returnedQty}
+          isOwner={isOwner}
         />
       )}
 

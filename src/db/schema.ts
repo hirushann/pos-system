@@ -936,7 +936,7 @@ export const stockTakeItems = mysqlTable(
       .notNull()
       .references(() => products.id),
     countedQty: int('counted_qty').notNull(),
-    /** System stock when the count was applied (filled on completion). */
+    /** System stock when the count was saved; the difference from it is what applying changes. */
     expectedQty: int('expected_qty'),
     /** Cost price when applied, to value the difference. */
     unitCost: decimal('unit_cost', { precision: 12, scale: 2 }),
@@ -975,6 +975,9 @@ export const OFFLINE_FLAG_KINDS = [
   'product_inactive',
   'discount_over_limit',
   'printed_number_differs',
+  'cashier_changed',
+  'price_level',
+  'bill_time',
 ] as const;
 export type OfflineFlagKind = (typeof OFFLINE_FLAG_KINDS)[number];
 
@@ -995,9 +998,37 @@ export const offlineSaleFlags = mysqlTable(
   (t) => [
     check(
       'offline_sale_flags_kind_check',
-      sql`${t.kind} IN ('stock_negative', 'over_credit_limit', 'price_differs', 'product_inactive', 'discount_over_limit', 'printed_number_differs')`,
+      sql`${t.kind} IN ('stock_negative', 'over_credit_limit', 'price_differs', 'product_inactive', 'discount_over_limit', 'printed_number_differs', 'cashier_changed', 'price_level', 'bill_time')`,
     ),
     index('offline_sale_flags_sale_idx').on(t.saleId),
     index('offline_sale_flags_resolved_idx').on(t.resolvedAt),
   ],
+);
+
+/**
+ * An offline bill the server could not record (it will never succeed by sending again). The
+ * customer was already billed and charged, so it is kept here for the owner instead of being
+ * stuck on the till's PC; the owner enters it by hand if needed and marks it dealt with.
+ */
+export const offlineRejectedBills = mysqlTable(
+  'offline_rejected_bills',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    clientSaleId: varchar('client_sale_id', { length: 64 }).notNull().unique(),
+    receiptNumber: varchar('receipt_number', { length: 32 }),
+    tillCode: varchar('till_code', { length: 16 }),
+    billedAt: ts('billed_at'),
+    total: varchar('total', { length: 32 }),
+    paymentMethod: varchar('payment_method', { length: 16 }),
+    customerName: varchar('customer_name', { length: 255 }),
+    cashierName: varchar('cashier_name', { length: 255 }),
+    error: text('error').notNull(),
+    /** The bill exactly as the till sent it. */
+    payload: json('payload').notNull(),
+    sentBy: varchar('sent_by', { length: 255 }).references(() => user.id),
+    createdAt: ts('created_at').notNull().default(nowSql),
+    resolvedAt: ts('resolved_at'),
+    resolvedBy: varchar('resolved_by', { length: 255 }).references(() => user.id),
+  },
+  (t) => [index('offline_rejected_bills_resolved_idx').on(t.resolvedAt)],
 );

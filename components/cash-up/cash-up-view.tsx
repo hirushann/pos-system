@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { closeCashUp } from '@/src/actions/cash-up';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
-import type { CashUpRecord, CashUpSummary } from '@/src/lib/cash-up-ops';
+import { normaliseMoneyInput, type CashUpRecord, type CashUpSummary } from '@/src/lib/cash-up-ops';
 
 interface CashUpViewProps {
   summary: CashUpSummary;
@@ -23,7 +23,10 @@ interface CashUpViewProps {
 }
 
 const MONEY = /^\d{1,10}(\.\d{1,2})?$/;
-const toDec = (v: string) => (MONEY.test(v.trim()) ? new Decimal(v.trim()) : null);
+const toDec = (v: string) => {
+  const t = normaliseMoneyInput(v);
+  return MONEY.test(t) ? new Decimal(t) : null;
+};
 
 function Difference({ value }: { value: Decimal | string }) {
   const d = new Decimal(value);
@@ -59,28 +62,39 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
   const showForm = !closed || recounting;
   const floatDec = toDec(openingFloat);
   const countedDec = toDec(countedCash);
-  const expected = floatDec ? floatDec.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds) : null;
+  const expected =
+    floatDec && figures ? floatDec.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds) : null;
 
-  // Money that moved after the day was closed (a late sale or refund)
-  const lateSales = closed ? new Decimal(figures.cashSales).minus(closed.cashSales) : new Decimal(0);
-  const lateRefunds = closed ? new Decimal(figures.cashRefunds).minus(closed.cashRefunds) : new Decimal(0);
-  const lateReceived = closed ? new Decimal(figures.cashReceived).minus(closed.cashReceived) : new Decimal(0);
+  // Money that moved after the day was closed (a late sale or refund); owner only
+  const lateSales = closed && figures ? new Decimal(figures.cashSales).minus(closed.cashSales) : new Decimal(0);
+  const lateRefunds = closed && figures ? new Decimal(figures.cashRefunds).minus(closed.cashRefunds) : new Decimal(0);
+  const lateReceived = closed && figures ? new Decimal(figures.cashReceived).minus(closed.cashReceived) : new Decimal(0);
   const changedSinceClose = !lateSales.isZero() || !lateRefunds.isZero() || !lateReceived.isZero();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!floatDec) return setError('Enter the opening float, e.g. 5000.');
-    if (!countedDec) return setError('Enter the cash you counted in the drawer.');
+    if (isOwner && !floatDec) return setError('Enter the opening float, e.g. 5000.');
+    if (!countedDec) return setError('Enter the cash you counted in the drawer, e.g. 12500.');
+    if (
+      !isOwner &&
+      !confirm(`Close the day with ${formatLKR(countedDec.toFixed(2))} counted? Only the owner can change it after this.`)
+    ) {
+      return;
+    }
 
     setIsSubmitting(true);
     setError(null);
     try {
-      const res = await closeCashUp({ openingFloat: openingFloat.trim(), countedCash: countedCash.trim(), notes: notes.trim() || null });
+      const res = await closeCashUp({
+        openingFloat: isOwner ? openingFloat.trim() : null,
+        countedCash: countedCash.trim(),
+        notes: notes.trim() || null,
+      });
       if (!res.success) {
         setError(res.error || 'Failed to close the day.');
         return;
       }
-      toast.success(recounting ? 'Cash-up recounted.' : 'Day closed.');
+      toast.success(recounting ? 'Cash-up recounted.' : isOwner ? 'Day closed.' : 'Day closed. The owner will check the count.');
       setRecounting(false);
       setCountedCash('');
       router.refresh();
@@ -104,6 +118,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
+        {figures ? (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Today so far</CardTitle>
@@ -120,6 +135,19 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
             <p className="pt-2 text-[11px] text-muted-foreground">Only cash is counted in the drawer. Card and cheque are shown for reference.</p>
           </CardContent>
         </Card>
+        ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">How to count</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm text-muted-foreground">
+              <p>Count every note and coin in the drawer, including the opening float, and enter the total.</p>
+              <p>Leave card slips and cheques out: only cash is counted.</p>
+              <p>The owner sees whether the drawer was short or over.</p>
+              <p className="text-xs">Opening float set by the owner: {formatLKR(summary.suggestedFloat)}</p>
+            </CardContent>
+          </Card>
+        )}
 
         {showForm ? (
           <Card>
@@ -132,6 +160,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
+                  {isOwner && (
                   <div className="space-y-1.5">
                     <Label htmlFor="opening-float" className="text-xs font-semibold">
                       Opening float
@@ -147,9 +176,10 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
                       className="font-mono"
                     />
                   </div>
+                  )}
                   <div className="space-y-1.5">
                     <Label htmlFor="counted-cash" className="text-xs font-semibold">
-                      Counted cash
+                      Counted cash (all cash in the drawer)
                     </Label>
                     <Input
                       id="counted-cash"
@@ -166,13 +196,15 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
                   </div>
                 </div>
 
-                <div className="space-y-2 rounded-lg bg-muted/40 p-3">
-                  <Row label="Expected in drawer" value={expected ? formatLKR(expected.toFixed(2)) : '—'} strong />
-                  <div className="flex justify-between text-sm">
-                    <span className="text-muted-foreground">Difference</span>
-                    {expected && countedDec ? <Difference value={countedDec.minus(expected)} /> : <span>—</span>}
+                {isOwner && (
+                  <div className="space-y-2 rounded-lg bg-muted/40 p-3">
+                    <Row label="Expected in drawer" value={expected ? formatLKR(expected.toFixed(2)) : '—'} strong />
+                    <div className="flex justify-between text-sm">
+                      <span className="text-muted-foreground">Difference</span>
+                      {expected && countedDec ? <Difference value={countedDec.minus(expected)} /> : <span>—</span>}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-1.5">
                   <Label htmlFor="cash-up-notes" className="text-xs font-semibold">
@@ -221,16 +253,25 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              <Row label="Opening float" value={formatLKR(closed!.openingFloat)} />
-              <Row label={`Cash sales (${closed!.cashSalesCount})`} value={formatLKR(closed!.cashSales)} />
-              <Row label="Cash from credit customers" value={formatLKR(closed!.cashReceived)} />
-              <Row label="Cash refunds" value={`-${formatLKR(closed!.cashRefunds)}`} />
-              <Row label="Expected" value={formatLKR(closed!.expectedCash)} strong />
-              <Row label="Counted" value={formatLKR(closed!.countedCash)} />
-              <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Difference</span>
-                <Difference value={closed!.difference} />
-              </div>
+              {isOwner ? (
+                <>
+                  <Row label="Opening float" value={formatLKR(closed!.openingFloat)} />
+                  <Row label={`Cash sales (${closed!.cashSalesCount})`} value={formatLKR(closed!.cashSales)} />
+                  <Row label="Cash from credit customers" value={formatLKR(closed!.cashReceived)} />
+                  <Row label="Cash refunds" value={`-${formatLKR(closed!.cashRefunds)}`} />
+                  <Row label="Expected" value={formatLKR(closed!.expectedCash)} strong />
+                  <Row label="Counted" value={formatLKR(closed!.countedCash)} />
+                  <div className="flex justify-between text-sm">
+                    <span className="text-muted-foreground">Difference</span>
+                    <Difference value={closed!.difference} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <Row label="Counted" value={formatLKR(closed!.countedCash)} strong />
+                  <p className="text-xs text-muted-foreground">The owner checks the count against the day’s sales.</p>
+                </>
+              )}
               {closed!.notes && <p className="pt-1 text-xs text-muted-foreground">Notes: {closed!.notes}</p>}
 
               {changedSinceClose && (

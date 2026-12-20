@@ -46,7 +46,8 @@ export default async function StockTakePage({
   if (take.status === 'open') {
     const page = Math.max(1, Number(sp.page) || 1);
     const show = sp.show === 'uncounted' || sp.show === 'counted' ? sp.show : 'all';
-    const sheet = await getCountSheet(id, { search: sp.q, show, page, pageSize: PAGE_SIZE });
+    const isOwner = user.role === 'owner';
+    const sheet = await getCountSheet(id, { search: sp.q, show, page, pageSize: PAGE_SIZE, blind: !isOwner });
     return (
       <div className="space-y-6">
         {header}
@@ -59,7 +60,7 @@ export default async function StockTakePage({
           activeTotal={sheet.activeTotal}
           page={page}
           pageSize={PAGE_SIZE}
-          isOwner={user.role === 'owner'}
+          isOwner={isOwner}
         />
       </div>
     );
@@ -70,6 +71,18 @@ export default async function StockTakePage({
       <div className="space-y-6">
         {header}
         <p className="rounded-lg border p-4 text-sm text-muted-foreground">This stock-take was cancelled. Stock was not changed.</p>
+      </div>
+    );
+  }
+
+  // The result is valued at cost, which only the owner may see.
+  if (user.role !== 'owner') {
+    return (
+      <div className="space-y-6">
+        {header}
+        <p className="rounded-lg border p-4 text-sm text-muted-foreground">
+          This stock-take was applied. The owner can see what was missing or extra.
+        </p>
       </div>
     );
   }

@@ -16,6 +16,10 @@ import { getDbErrorKind } from '@/src/lib/db-errors';
  * then the counted cash and the difference (negative = short, positive = over).
  * Voided sales are left out (their money went back). Figures are saved as they were at
  * closing; anything sold afterwards shows up as "since closing" on the page.
+ *
+ * The count is blind for cashiers: they enter what is in the drawer without seeing what the
+ * system expects (or they could make the count match and pocket the rest), and the opening
+ * float is the owner's: a cashier closes with the float the owner last set.
  */
 
 type Executor = Pick<typeof db, 'select'>;
@@ -49,7 +53,8 @@ export interface DayCashFigures {
 
 export interface CashUpSummary {
   date: string;
-  figures: DayCashFigures;
+  /** Null for a cashier: the count is blind. */
+  figures: DayCashFigures | null;
   /** The saved cash-up for this day, if it was closed. */
   closed: CashUpRecord | null;
   /** Opening float to suggest: the last cash-up's float. */
@@ -122,7 +127,24 @@ const toRecord = (r: Omit<CashUpRecord, 'closedByName'> & { closedByName: string
   closedByName: r.closedByName ?? 'Unknown',
 });
 
-export async function getCashUpSummary(date: string = getColomboDateString()): Promise<CashUpSummary> {
+/** What a cashier may see of a closed day: who closed it, when, and the count, not the result. */
+function blindRecord(r: CashUpRecord): CashUpRecord {
+  const hidden = '0.00';
+  return {
+    ...r,
+    cashSales: hidden,
+    cashSalesCount: 0,
+    cashRefunds: hidden,
+    cashReceived: hidden,
+    expectedCash: hidden,
+    difference: hidden,
+  };
+}
+
+export async function getCashUpSummary(
+  date: string = getColomboDateString(),
+  opts: { blind?: boolean } = {},
+): Promise<CashUpSummary> {
   const [figures, closedRows, lastRows] = await Promise.all([
     getDayCashFigures(date),
     db.select(recordColumns).from(cashUps).leftJoin(user, eq(user.id, cashUps.closedBy)).where(eq(cashUps.businessDate, date)),
@@ -134,10 +156,11 @@ export async function getCashUpSummary(date: string = getColomboDateString()): P
       .limit(1),
   ]);
 
+  const closed = closedRows[0] ? toRecord(closedRows[0]) : null;
   return {
     date,
-    figures,
-    closed: closedRows[0] ? toRecord(closedRows[0]) : null,
+    figures: opts.blind ? null : figures,
+    closed: closed && opts.blind ? blindRecord(closed) : closed,
     suggestedFloat: lastRows[0]?.openingFloat ?? '0.00',
   };
 }
@@ -153,23 +176,33 @@ export async function getRecentCashUps(limit = 30): Promise<CashUpRecord[]> {
   return rows.map(toRecord);
 }
 
+/** "Rs. 12,500.50" -> "12500.50": people type amounts the way they write them. */
+export function normaliseMoneyInput(v: string): string {
+  const t = v.trim().replace(/^rs\.?\s*/i, '').replace(/\s+/g, '');
+  return /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t) ? t.replace(/,/g, '') : t;
+}
+
 const moneyInput = (label: string) =>
   z
     .string()
-    .trim()
-    .regex(/^\d{1,10}(\.\d{1,2})?$/, `${label} must be an amount like 5000 or 5000.00`);
+    .transform(normaliseMoneyInput)
+    .pipe(z.string().regex(/^\d{1,10}(\.\d{1,2})?$/, `${label} must be an amount like 5000 or 5000.00`));
 
 const closeInputSchema = z.object({
-  openingFloat: moneyInput('Opening float'),
+  /** Owner only; a cashier closes with the float the owner last set. */
+  openingFloat: moneyInput('Opening float').optional().nullable(),
   countedCash: moneyInput('Counted cash'),
   notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional().nullable(),
 });
 
-export type CloseCashUpInput = z.infer<typeof closeInputSchema>;
+export type CloseCashUpInput = z.input<typeof closeInputSchema>;
 
 export async function closeCashUp(rawInput: CloseCashUpInput): Promise<ServerActionResult<CashUpRecord>> {
   const { user: currentUser } = await requireUser();
-  return executeCloseCashUp(rawInput, currentUser);
+  const res = await executeCloseCashUp(rawInput, currentUser);
+  // The cashier's count stays blind after closing too
+  if (res.success && res.data && currentUser.role !== 'owner') return { success: true, data: blindRecord(res.data) };
+  return res;
 }
 
 /**
@@ -195,7 +228,18 @@ export async function executeCloseCashUp(
       }
 
       const figures = await getDayCashFigures(date, tx);
-      const float = new Decimal(input.openingFloat);
+      let float: Decimal;
+      if (currentUser.role === 'owner' && input.openingFloat) {
+        float = new Decimal(input.openingFloat);
+      } else {
+        const [last] = await tx
+          .select({ openingFloat: cashUps.openingFloat })
+          .from(cashUps)
+          .where(lt(cashUps.businessDate, date))
+          .orderBy(desc(cashUps.businessDate))
+          .limit(1);
+        float = new Decimal(last?.openingFloat ?? 0);
+      }
       const expected = float.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds);
       const counted = new Decimal(input.countedCash);
       const values = {

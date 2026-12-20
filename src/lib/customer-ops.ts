@@ -1,15 +1,18 @@
 import { db } from '@/src/db';
 import { customers, customerPayments, saleReturns, sales } from '@/src/db/schema';
+import { user as userTable } from '@/src/db/auth-schema';
 import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { z } from 'zod';
 import { mapDatabaseError } from '@/src/lib/db-errors';
+import { looksLikePhone, phoneKey } from '@/src/lib/phone';
 import { PRICE_LEVELS, type PriceLevel } from '@/src/lib/price-levels';
 import type { User } from '@/src/lib/auth';
 
 /*
  * Customers (garages, wholesale buyers, regulars), their price level and what they owe.
- * Owed = completed credit sales - their returns - payments received. Voiding a credit sale lowers it by itself.
+ * Owed = completed credit sales (and cheque sales whose cheque bounced) - their credit returns - payments
+ * received. Voiding a credit sale lowers it by itself.
  *
  * Not a 'use server' file: these take the acting user as an argument. The server actions in
  * src/actions/customers.ts authenticate first and then call these.
@@ -76,7 +79,7 @@ export async function getCustomerBalance(customerId: number, tx: Tx | typeof db 
       owed: sql<string>`(
         SELECT COALESCE(SUM(s.total), 0) FROM ${sales} s
         WHERE s.customer_id = ${customerId}
-          AND s.payment_method = 'credit' AND s.status = 'completed'
+          AND (s.payment_method = 'credit' OR (s.payment_method = 'cheque' AND s.cheque_status = 'bounced')) AND s.status = 'completed'
       ) - (
         SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
         INNER JOIN ${sales} s ON s.id = r.sale_id
@@ -101,7 +104,7 @@ export async function getCustomerBalanceAfterSale(customerId: number, saleId: nu
       owed: sql<string>`(
         SELECT COALESCE(SUM(s.total), 0) FROM ${sales} s
         WHERE s.customer_id = ${customerId} AND s.id <= ${saleId}
-          AND s.payment_method = 'credit' AND s.status = 'completed'
+          AND (s.payment_method = 'credit' OR (s.payment_method = 'cheque' AND s.cheque_status = 'bounced')) AND s.status = 'completed'
       ) - (
         SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
         INNER JOIN ${sales} s ON s.id = r.sale_id
@@ -120,7 +123,7 @@ export async function getCustomerBalanceAfterSale(customerId: number, saleId: nu
 export const balanceSql = sql<string>`(
   SELECT COALESCE(SUM(s.total), 0) FROM ${sales} s
   WHERE s.customer_id = \`customers\`.\`id\`
-    AND s.payment_method = 'credit' AND s.status = 'completed'
+    AND (s.payment_method = 'credit' OR (s.payment_method = 'cheque' AND s.cheque_status = 'bounced')) AND s.status = 'completed'
 ) - (
   SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
   INNER JOIN ${sales} s ON s.id = r.sale_id
@@ -135,10 +138,35 @@ export const balanceSql = sql<string>`(
 // Customers
 // ---------------------------------------------------------------------------
 
+/** Another customer already saved with this phone number (compared by its digits), if any. */
+async function samePhoneCustomer(phone: string | null, exceptId?: number) {
+  const key = phoneKey(phone);
+  if (key.length < 7) return null;
+  const [row] = await db
+    .select({ id: customers.id, name: customers.name })
+    .from(customers)
+    .where(
+      and(
+        sql`REGEXP_REPLACE(${customers.phone}, '[^0-9]', '') LIKE ${`%${key}`}`,
+        exceptId ? sql`${customers.id} <> ${exceptId}` : undefined,
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+const phoneTaken = (name: string): OpResult<never> => ({
+  success: false,
+  error: `${name} already has this phone number. Pick them instead of adding them again.`,
+  fieldErrors: { phone: `Already used by ${name}` },
+});
+
 export async function createCustomerOp(input: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error);
   const data = parsed.data;
+  const twin = await samePhoneCustomer(data.phone);
+  if (twin) return phoneTaken(twin.name);
   // Price level and credit are the owner's call; a cashier can still add a walk-in to the list.
   const values =
     actor.role === 'owner' ? data : { ...data, priceLevel: 'retail' as const, creditLimit: '0.00', isActive: true };
@@ -157,6 +185,8 @@ export async function updateCustomerOp(customerId: number, input: unknown, actor
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can edit customers.' };
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error);
+  const twin = await samePhoneCustomer(parsed.data.phone, customerId);
+  if (twin) return phoneTaken(twin.name);
   try {
     const [res] = await db
       .update(customers)
@@ -180,6 +210,19 @@ export async function recordCustomerPaymentOp(
   const parsed = customerPaymentSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error);
   const data = parsed.data;
+  // Cash goes in the drawer, so cash-up shows if it isn't really there. Card, cheque and bank
+  // transfer can only be checked against the bank, so only the owner records them.
+  if (data.method !== 'cash' && actor.role !== 'owner') {
+    return {
+      success: false,
+      error: 'Cashiers can record cash payments only. Card, cheque and bank transfer payments are recorded by the owner.',
+      fieldErrors: { method: 'Cash only' },
+    };
+  }
+  if ((data.method === 'cheque' || data.method === 'bank_transfer') && !data.reference) {
+    const what = data.method === 'cheque' ? 'cheque number' : 'transfer or slip reference';
+    return { success: false, error: `Enter the ${what}.`, fieldErrors: { reference: `Enter the ${what}` } };
+  }
   try {
     return await db.transaction(async (tx) => {
       // Lock the customer so two payments (or a payment and a credit sale) don't race.
@@ -259,7 +302,16 @@ export async function listCustomers(
     .where(
       and(
         opts.activeOnly ? eq(customers.isActive, true) : undefined,
-        term ? or(like(customers.name, `%${term}%`), like(customers.phone, `%${term}%`)) : undefined,
+        term
+          ? or(
+              like(customers.name, `%${term}%`),
+              like(customers.phone, `%${term}%`),
+              // 0771234567 finds 077-123 4567 and +94 77 123 4567
+              looksLikePhone(term)
+                ? sql`REGEXP_REPLACE(${customers.phone}, '[^0-9]', '') LIKE ${`%${phoneKey(term)}%`}`
+                : undefined,
+            )
+          : undefined,
         opts.owingOnly ? sql`${balanceSql} > 0` : undefined,
       ),
     )
@@ -281,6 +333,10 @@ export interface LedgerEntry {
   amount: string;
   method: string;
   voided: boolean;
+  /** A cheque sale whose cheque bounced: it now adds to what they owe. */
+  bounced?: boolean;
+  /** Who recorded a payment. */
+  by?: string | null;
 }
 
 export async function getCustomerDetail(customerId: number) {
@@ -299,14 +355,23 @@ export async function getCustomerDetail(customerId: number) {
         total: sales.total,
         paymentMethod: sales.paymentMethod,
         status: sales.status,
+        chequeStatus: sales.chequeStatus,
       })
       .from(sales)
       .where(eq(sales.customerId, customerId))
       .orderBy(desc(sales.createdAt))
       .limit(500),
     db
-      .select()
+      .select({
+        id: customerPayments.id,
+        createdAt: customerPayments.createdAt,
+        reference: customerPayments.reference,
+        amount: customerPayments.amount,
+        method: customerPayments.method,
+        by: userTable.name,
+      })
       .from(customerPayments)
+      .leftJoin(userTable, eq(userTable.id, customerPayments.receivedBy))
       .where(eq(customerPayments.customerId, customerId))
       .orderBy(desc(customerPayments.createdAt))
       .limit(500),
@@ -336,6 +401,7 @@ export async function getCustomerDetail(customerId: number) {
       amount: s.total,
       method: s.paymentMethod,
       voided: s.status === 'voided',
+      bounced: s.paymentMethod === 'cheque' && s.chequeStatus === 'bounced',
     })),
     ...paymentRows.map((p) => ({
       kind: 'payment' as const,
@@ -345,6 +411,7 @@ export async function getCustomerDetail(customerId: number) {
       amount: new Decimal(p.amount).negated().toFixed(2),
       method: p.method,
       voided: false,
+      by: p.by,
     })),
     ...returnRows.map((r) => ({
       kind: 'return' as const,
@@ -370,7 +437,7 @@ export async function getTotalReceivable(): Promise<string> {
     .select({
       owed: sql<string>`(
         SELECT COALESCE(SUM(s.total), 0) FROM ${sales} s
-        WHERE s.payment_method = 'credit' AND s.status = 'completed'
+        WHERE (s.payment_method = 'credit' OR (s.payment_method = 'cheque' AND s.cheque_status = 'bounced')) AND s.status = 'completed'
       ) - (
         SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
         INNER JOIN ${sales} s ON s.id = r.sale_id

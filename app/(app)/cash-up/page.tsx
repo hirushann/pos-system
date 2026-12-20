@@ -12,7 +12,7 @@ export default async function CashUpPage() {
   const { user } = await requireUser();
   const isOwner = user.role === 'owner';
 
-  const [summary, history] = await Promise.all([getCashUpSummary(), isOwner ? getRecentCashUps() : Promise.resolve([])]);
+  const [summary, history] = await Promise.all([getCashUpSummary(undefined, { blind: !isOwner }), isOwner ? getRecentCashUps() : Promise.resolve([])]);
 
   return <CashUpView summary={summary} history={history} isOwner={isOwner} />;
 }

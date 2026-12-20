@@ -136,6 +136,8 @@ export interface SyncResult {
   saleId?: number;
   receiptNumber?: string;
   error?: string;
-  /** Errors that will never succeed by retrying (bad data); still kept in the outbox. */
+  /** Errors that will never succeed by retrying (bad data). */
   permanent?: boolean;
+  /** A permanent refusal the server kept for the owner to deal with; the till may drop the bill. */
+  kept?: boolean;
 }

@@ -157,6 +157,9 @@ export function CheckoutTerminal({
   const [isLinkDialogOpen, setIsLinkDialogOpen] = React.useState(false);
 
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  // The saved cart is read back after mount; saving must wait for that, or the empty starting
+  // cart would overwrite it (losing the cart, and its sale key, on every refresh).
+  const [cartRestored, setCartRestored] = React.useState(false);
 
   // 1. Load cart from localStorage on mount (async to prevent cascading renders)
   React.useEffect(() => {
@@ -187,13 +190,15 @@ export function CheckoutTerminal({
       } catch (e) {
         console.error('Failed to restore saved cart:', e);
       }
+      setCartRestored(true);
     }, 0);
 
     return () => clearTimeout(timer);
   }, []);
 
-  // 2. Persist cart to localStorage whenever it changes
+  // 2. Persist cart to localStorage whenever it changes (once the saved one has been read back)
   React.useEffect(() => {
+    if (!cartRestored) return;
     try {
       const stateToStore: StoredCartData = {
         items: cartItems,
@@ -207,7 +212,7 @@ export function CheckoutTerminal({
     } catch (e) {
       console.error('Failed to save cart to localStorage:', e);
     }
-  }, [cartItems, customerInfo, discount, customer, walkInLevel, saleKey]);
+  }, [cartRestored, cartItems, customerInfo, discount, customer, walkInLevel, saleKey]);
 
   // 3. Decimal calculations for financial totals
   const { subtotal, discountAmount, total } = React.useMemo(() => {

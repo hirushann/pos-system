@@ -22,7 +22,13 @@ export function SaleChequeInfo({ sale, isOwner }: { sale: SaleDetail; isOwner: b
   const change = async (status: 'pending' | 'cleared' | 'bounced') => {
     const res = await setSaleChequeStatus(sale.id, status);
     if (res.success) {
-      toast.success(`Cheque marked ${status}.`);
+      toast.success(
+        status === 'bounced'
+          ? sale.customerId
+            ? `Cheque marked bounced. The bill is now added to what ${sale.customerName ?? 'the customer'} owes.`
+            : 'Cheque marked bounced. This bill has no saved customer, so collect the money from them directly.'
+          : `Cheque marked ${status}.`,
+      );
       router.refresh();
     } else {
       toast.error(res.error ?? 'Could not update the cheque.');
@@ -64,6 +70,13 @@ export function SaleChequeInfo({ sale, isOwner }: { sale: SaleDetail; isOwner: b
           <Badge className={cn('border-0 capitalize', TONE[sale.chequeStatus])}>{sale.chequeStatus}</Badge>
         )}
       </div>
+      {sale.chequeStatus === 'bounced' && (
+        <p className="text-red-700 dark:text-red-400">
+          {sale.customerId
+            ? 'Bounced: this bill counts towards what the customer owes until they pay it.'
+            : 'Bounced: no saved customer on this bill, so it is not in anyone’s balance.'}
+        </p>
+      )}
     </div>
   );
 }
