@@ -295,16 +295,19 @@ export function OfflineTillProvider({ user, children }: { user: TillUser; childr
     };
   }, [ready, online, till, isTillPage, refreshSnapshot]);
 
-  // Keep the copy fresh on a till: now and every 5 minutes while online
+  // Keep the copy fresh on a till: now and every 5 minutes while online.
+  // Keyed on the till's id, not the object: every refresh stores a new till object, and
+  // depending on that would fetch again at once, forever.
+  const tillId = till?.id ?? null;
   React.useEffect(() => {
-    if (!ready || !online || !till) return;
+    if (!ready || !online || tillId === null) return;
     const first = setTimeout(() => void refreshSnapshot(), 0);
     const id = setInterval(() => void refreshSnapshot(), SNAPSHOT_EVERY_MS);
     return () => {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [ready, online, till, refreshSnapshot]);
+  }, [ready, online, tillId, refreshSnapshot]);
 
   // Send waiting bills while online; retry every 30 s if some are still waiting
   React.useEffect(() => {
