@@ -12,6 +12,7 @@ import { PRICE_LEVELS, PRICE_LEVEL_LABELS, type PriceLevel } from '@/src/lib/pri
 import Decimal from 'decimal.js';
 import { isNetworkError, useOptionalOfflineTill } from '@/components/offline/offline-till-provider';
 import { searchLocalCustomers } from '@/src/lib/offline/search';
+import { looksLikePhone, phoneKey } from '@/src/lib/phone';
 
 export interface PickedCustomer {
   id: number;
@@ -88,6 +89,10 @@ export function CustomerPicker({
     }, 200);
     return () => clearTimeout(t);
   }, [query, open, isOffline, localCustomers]);
+
+  // The number typed is already a saved customer's: offer them, not a duplicate
+  const typedKey = looksLikePhone(query) ? phoneKey(query) : '';
+  const samePhone = typedKey.length >= 9 && results.some((c) => phoneKey(c.phone) === typedKey);
 
   const addNew = async () => {
     const name = query.trim();
@@ -190,7 +195,7 @@ export function CustomerPicker({
               Offline: customers from this till&apos;s copy. New customers need the internet.
             </div>
           )}
-          {query.trim() !== '' && !isOffline && (
+          {query.trim() !== '' && !isOffline && !samePhone && (
             <button
               type="button"
               disabled={adding}
