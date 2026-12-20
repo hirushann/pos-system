@@ -53,3 +53,4 @@ next-env.d.ts
 /graphify-out/
 /admin-login.txt
 /.claude/launch.json
+/cashier-login.txt
