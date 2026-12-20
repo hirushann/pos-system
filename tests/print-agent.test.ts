@@ -36,11 +36,8 @@ describe('print agent', () => {
       env: {
         ...process.env,
         PORT: String(PORT),
-        // stands in for the real printer; PRINT_TARGET names the printer it was sent to
-        PRINT_COMMAND: `cat > "${outFile}"; printf '%s' "$PRINT_TARGET" > "${outFile}.target"`,
+        PRINT_COMMAND: `cat > "${outFile}"`, // stands in for `lp -d QUEUE -o raw`
         ALLOWED_ORIGINS: GOOD_ORIGIN,
-        PRINTER_QUEUE: 'LQ310_RAW',
-        PRINT_AGENT_CONFIG: path.join(dir, 'print-agent.config.json'),
       },
       stdio: 'ignore',
     });
@@ -126,116 +123,5 @@ describe('print agent', () => {
     expect(r.status).toBe(200);
     expect(await r.json()).toMatchObject({ ok: true });
     expect(Array.from(readFileSync(outFile))).toEqual(Array.from(bytes));
-    expect(readFileSync(`${outFile}.target`, 'utf8')).toBe('LQ310_RAW');
-  });
-
-  it('refuses thermal jobs until a thermal printer is chosen', async () => {
-    const r = await fetch(`${BASE}/print?to=thermal`, {
-      method: 'POST',
-      headers: { Origin: GOOD_ORIGIN, 'Content-Type': 'application/octet-stream' },
-      body: invoiceBytes(),
-    });
-    expect(r.status).toBe(409);
-    expect((await r.json()).error).toMatch(/no thermal printer/);
-  });
-
-  it('lists printers and saves the chosen thermal printer', async () => {
-    const list = await fetch(`${BASE}/printers`, { headers: { Origin: GOOD_ORIGIN } });
-    expect(list.status).toBe(200);
-    expect((await list.json()).printers).toContain('TEST_PRINTER');
-
-    const save = await fetch(`${BASE}/config`, {
-      method: 'POST',
-      headers: { Origin: GOOD_ORIGIN, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ printers: { thermal: 'XP-80C' }, thermalOptions: { cols: 42, openDrawer: true, junk: 1 } }),
-    });
-    expect(save.status).toBe(200);
-    const saved = JSON.parse(readFileSync(path.join(dir, 'print-agent.config.json'), 'utf8'));
-    expect(saved.printers).toEqual({ thermal: 'XP-80C', invoice: 'LQ310_RAW' });
-    expect(saved.thermalOptions).toEqual({ cols: 42, cut: true, openDrawer: true });
-
-    const health = await (await fetch(`${BASE}/health`, { headers: { Origin: GOOD_ORIGIN } })).json();
-    expect(health.printers.thermal).toBe('XP-80C');
-    expect(health.thermalOptions).toEqual({ cols: 42, cut: true, openDrawer: true });
-  });
-
-  it('sends thermal jobs to the thermal printer', async () => {
-    const bytes = Uint8Array.from([ESC, 0x40, ...Buffer.from('80mm bill\n'), 0x1d, 0x56, 66, 0]);
-    const r = await fetch(`${BASE}/print?to=thermal`, {
-      method: 'POST',
-      headers: { Origin: GOOD_ORIGIN, 'Content-Type': 'application/octet-stream' },
-      body: bytes,
-    });
-    expect(r.status).toBe(200);
-    expect(Array.from(readFileSync(outFile))).toEqual(Array.from(bytes));
-    expect(readFileSync(`${outFile}.target`, 'utf8')).toBe('XP-80C');
-  });
-
-  it('refuses other websites changing the printers', async () => {
-    const r = await fetch(`${BASE}/config`, {
-      method: 'POST',
-      headers: { Origin: 'https://evil.example.org', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ printers: { thermal: 'evil' } }),
-    });
-    expect(r.status).toBe(403);
-  });
-
-  it('rejects unknown printer kinds', async () => {
-    const r = await fetch(`${BASE}/print?to=label`, {
-      method: 'POST',
-      headers: { Origin: GOOD_ORIGIN, 'Content-Type': 'application/octet-stream' },
-      body: invoiceBytes(),
-    });
-    expect(r.status).toBe(400);
-  });
-});
-
-describe('print agent with a network printer (tcp://host:9100)', () => {
-  const port = 19700 + Math.floor(Math.random() * 200);
-  const base = `http://127.0.0.1:${port}`;
-  let tcpAgent: ChildProcess;
-  let printer: import('node:net').Server;
-  let received: Buffer = Buffer.alloc(0);
-  let cfgDir: string;
-
-  beforeAll(async () => {
-    const net = await import('node:net');
-    printer = net.createServer((socket) => {
-      const chunks: Buffer[] = [];
-      socket.on('data', (d) => chunks.push(d));
-      socket.on('end', () => (received = Buffer.concat(chunks)));
-    });
-    await new Promise<void>((r) => printer.listen(0, '127.0.0.1', () => r()));
-    const printerPort = (printer.address() as import('node:net').AddressInfo).port;
-    cfgDir = mkdtempSync(path.join(tmpdir(), 'print-agent-tcp-'));
-    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(port), ALLOWED_ORIGINS: GOOD_ORIGIN, THERMAL_PRINTER: `tcp://127.0.0.1:${printerPort}`, PRINT_AGENT_CONFIG: path.join(cfgDir, 'c.json') };
-    delete env.PRINT_COMMAND;
-    tcpAgent = spawn('node', ['scripts/print-agent.mjs'], { env, stdio: 'ignore' });
-    for (let i = 0; i < 50; i++) {
-      try {
-        if ((await fetch(`${base}/health`)).ok) break;
-      } catch {
-        // not up yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  });
-
-  afterAll(() => {
-    tcpAgent?.kill();
-    printer?.close();
-    rmSync(cfgDir, { recursive: true, force: true });
-  });
-
-  it('sends the bytes over the network unchanged', async () => {
-    const bytes = Uint8Array.from([ESC, 0x40, ...Buffer.from('network bill\n'), 0x1d, 0x56, 66, 0]);
-    const r = await fetch(`${base}/print?to=thermal`, {
-      method: 'POST',
-      headers: { Origin: GOOD_ORIGIN, 'Content-Type': 'application/octet-stream' },
-      body: bytes,
-    });
-    expect(r.status).toBe(200);
-    for (let i = 0; i < 20 && received.length === 0; i++) await new Promise((res) => setTimeout(res, 50));
-    expect(Array.from(received)).toEqual(Array.from(bytes));
   });
 });

@@ -20,7 +20,6 @@ import {
 import { updateSettings, uploadLogo, removeLogo, type SettingsData } from '@/src/actions/settings';
 import { logoUrl } from '@/src/lib/logo';
 import { InvoicePreview } from '@/components/settings/invoice-preview';
-import { PrintingCard } from '@/components/settings/printing-card';
 
 interface SettingsFormProps {
   initialData: SettingsData;
@@ -410,16 +409,6 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
           }}
           template={invoiceTemplate}
           logoSrc={pickedLogo ?? undefined}
-        />
-
-        <PrintingCard
-          shop={{
-            shopName: shopName.trim() || 'Your Shop Name',
-            address: address.trim() || null,
-            phone: phone.trim() || null,
-            receiptFooter: receiptFooter.trim() || null,
-          }}
-          template={invoiceTemplate}
         />
       </aside>
     </div>

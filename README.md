@@ -267,42 +267,6 @@ gunzip -c backups/pos_backup_<timestamp>.sql.gz | mysql -u root -p pos_dev_resto
 
 ---
 
-## Printing 80 mm Bills With No Print Dialog
-
-With the **print agent** installed on the till computer, every bill (including bills made
-offline) goes straight to the thermal printer: no print dialog, sharp printer fonts, automatic
-paper cut and, if wanted, the cash drawer opens on cash sales. The POS builds the bill as
-ESC/POS text (`src/lib/escpos-bill.ts`, the same layout as the on-screen 80 mm bill) and the
-agent (`scripts/print-agent.mjs`) passes it to the printer unchanged. If the agent is not
-running or the printer fails, the bill prints through the browser instead, so a bill is never
-lost. Works with standard ESC/POS 80 mm printers (Xprinter, Epson TM, Rongta, ...), on
-Windows, macOS, and network printers (`tcp://192.168.1.50:9100`).
-
-**Setup on the till computer (once):**
-
-1. Install the printer's own driver so the printer appears in the computer's printer list.
-2. Install Node.js LTS from <https://nodejs.org> (the Windows installer does it with winget if missing).
-3. Copy the POS project folder (or just `scripts/`) to the computer and run, with the POS
-   website address:
-   - **Windows** (PowerShell, no admin needed):
-     `powershell -ExecutionPolicy Bypass -File scripts\print-agent\install-windows.ps1 -Site https://pos.yourshop.lk`
-   - **Mac:** `bash scripts/print-agent/install-mac.sh https://pos.yourshop.lk`
-
-   The agent then starts by itself when the computer's user signs in and restarts if it stops.
-   Files and log: `%LOCALAPPDATA%\PosPrintAgent` (Windows) or
-   `~/Library/Application Support/PosPrintAgent` (Mac).
-4. In the POS open **Settings > Printing (this computer)**: choose the thermal printer,
-   characters per line (48 for most 80 mm printers; 42 if lines wrap or cut off), paper cut
-   and cash drawer, then **Print a test bill**. The first time, the browser asks to let the
-   website reach this computer: click **Allow**.
-5. In **Settings > Invoice Template**, Paper Size must be **80 mm thermal roll**.
-
-To remove it: run the same installer with `-Uninstall` (Windows) or `--uninstall` (Mac).
-
-If nothing prints on Windows, the printer may use a driver that refuses raw data: use the
-printer maker's driver (or "Generic / Text Only") and print the test bill again. The agent log
-shows the exact Windows error.
-
 ## Printing on the Epson LQ-310 (fan-fold, 9.5 x 5.5 in)
 
 There are two ways to print an invoice:

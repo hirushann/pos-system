@@ -3,14 +3,12 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
-import { Printer, ArrowLeft, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Printer, ArrowLeft } from 'lucide-react';
 import { formatAmount } from '@/src/lib/money';
 import type { ReceiptData } from '@/src/actions/sales';
 import { isPlaceholderLogo, logoUrl } from '@/src/lib/logo';
 import { billUnitLabel } from '@/src/lib/unit';
 import { PRICE_LEVEL_LABELS } from '@/src/lib/price-levels';
-import { billDate, billDateTime } from '@/src/lib/escpos-bill';
-import { printBillDirect, type DirectPrintResult } from '@/src/lib/print-bill';
 import {
   DEFAULT_INVOICE_TEMPLATE,
   headerLinesOf,
@@ -26,6 +24,29 @@ interface ReceiptViewProps {
   preview?: boolean;
   /** Logo to show instead of the saved one (Settings preview of a picked file). */
   logoSrc?: string;
+}
+
+const TIMEZONE = 'Asia/Colombo';
+
+/** "12/18/2026" in Colombo time. */
+function billDate(d: Date): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: TIMEZONE,
+    month: '2-digit',
+    day: '2-digit',
+    year: 'numeric',
+  }).format(d);
+}
+
+/** "12/18/2026 10:05" in Colombo time (24-hour). */
+function billDateTime(d: Date): string {
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone: TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+  return `${billDate(d)} ${time}`;
 }
 
 const rs = (value: string) => `Rs ${formatAmount(value)}`;
@@ -57,38 +78,21 @@ export function ReceiptView({
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // Straight to the thermal printer through the print agent when this computer has one,
-  // otherwise (or if that fails) the browser's print dialog, so a bill always prints.
-  const [direct, setDirect] = React.useState<DirectPrintResult | 'printing' | null>(null);
-  const latest = React.useRef({ data, template, isReprint });
-  React.useEffect(() => {
-    latest.current = { data, template, isReprint };
-  });
-
-  const browserPrint = React.useCallback(async () => {
-    try {
-      // Wait for the logo to be decoded so it is in the printout
-      await Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => undefined)));
-      window.print();
-    } catch {
-      // User may have cancelled or browser blocked
-    }
-  }, []);
-
-  const print = React.useCallback(async () => {
-    setDirect('printing');
-    const { data: d, template: t, isReprint: r } = latest.current;
-    const result = await printBillDirect(d, t, { isReprint: r });
-    setDirect(result);
-    if (result.kind !== 'printed') await browserPrint();
-  }, [browserPrint]);
-
-  // Print once when the page opens
+  // Automatically trigger print on mount
   React.useEffect(() => {
     if (preview) return;
-    const timer = setTimeout(() => void print(), 300);
+    const timer = setTimeout(async () => {
+      try {
+        // Wait for the logo to be decoded so it is in the printout
+        await Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => undefined)));
+        window.print();
+      } catch {
+        // User may have cancelled or browser blocked
+      }
+    }, 400);
+
     return () => clearTimeout(timer);
-  }, [preview, print]);
+  }, [preview]);
 
   return (
     <div className={preview ? 'flex flex-col items-center' : 'min-h-screen bg-muted/40 py-6 px-3 flex flex-col items-center print:min-h-0 print:p-0'}>
@@ -102,40 +106,10 @@ export function ReceiptView({
             </Link>
           </Button>
 
-          <Button
-            onClick={() => void print()}
-            disabled={direct === 'printing'}
-            size="sm"
-            className="gap-1.5 text-xs font-semibold shadow-xs"
-          >
+          <Button onClick={() => window.print()} size="sm" className="gap-1.5 text-xs font-semibold shadow-xs">
             <Printer className="h-3.5 w-3.5" />
-            <span>{direct && direct !== 'printing' && direct.kind === 'printed' ? 'Print Again' : 'Print Receipt'}</span>
+            <span>Print Receipt</span>
           </Button>
-        </div>
-      )}
-
-      {!preview && direct && direct !== 'printing' && direct.kind !== 'unavailable' && (
-        <div
-          role="status"
-          className={`mb-4 w-full max-w-[80mm] rounded-md border px-3 py-2 text-xs print:hidden ${
-            direct.kind === 'printed'
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-          }`}
-        >
-          {direct.kind === 'printed' ? (
-            <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Printed on {direct.printer}
-              <button type="button" className="ml-auto underline" onClick={() => void browserPrint()}>
-                Use print dialog
-              </button>
-            </span>
-          ) : (
-            <span className="flex items-start gap-1.5">
-              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-              <span>Thermal printer: {direct.error}. Printing with the browser instead.</span>
-            </span>
-          )}
         </div>
       )}
 
