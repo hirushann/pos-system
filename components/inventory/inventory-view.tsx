@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -11,7 +12,7 @@ import {
   LowStockProductItem,
   StockMovementItem,
 } from '@/src/data/inventory';
-import { ArrowUpDown, AlertTriangle, History } from 'lucide-react';
+import { ArrowUpDown, AlertTriangle, ClipboardCheck, History } from 'lucide-react';
 
 interface ProductPickerItem {
   id: number;
@@ -74,13 +75,21 @@ export function InventoryView({
           </p>
         </div>
 
-        {/* Owner Adjust Stock Button */}
-        {isOwner && (
-          <Button onClick={() => handleOpenAdjust()} className="gap-1.5 self-start sm:self-auto">
-            <ArrowUpDown className="h-4 w-4" />
-            <span>Adjust Stock</span>
+        <div className="flex gap-2 self-start sm:self-auto">
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link href="/inventory/stock-take">
+              <ClipboardCheck className="h-4 w-4" />
+              <span>Stock-take</span>
+            </Link>
           </Button>
-        )}
+          {/* Owner Adjust Stock Button */}
+          {isOwner && (
+            <Button onClick={() => handleOpenAdjust()} className="gap-1.5">
+              <ArrowUpDown className="h-4 w-4" />
+              <span>Adjust Stock</span>
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Tabs */}

@@ -410,7 +410,7 @@ export const stockMovements = mysqlTable(
     check('stock_movements_change_qty_check', sql`${t.changeQty} <> 0`),
     check(
       'stock_movements_reason_check',
-      sql`${t.reason} IN ('opening', 'sale', 'void', 'return', 'received', 'adjustment', 'supplier_return')`,
+      sql`${t.reason} IN ('opening', 'sale', 'void', 'return', 'received', 'adjustment', 'supplier_return', 'stocktake')`,
     ),
     index('stock_movements_product_id_idx').on(t.productId),
     index('stock_movements_sale_id_idx').on(t.saleId),
@@ -899,6 +899,55 @@ export type SupplierInvoiceItem = typeof supplierInvoiceItems.$inferSelect;
 export type SupplierReturn = typeof supplierReturns.$inferSelect;
 export type SupplierReturnItem = typeof supplierReturnItems.$inferSelect;
 export type SupplierRefund = typeof supplierRefunds.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Stock-takes: count the shelves, then set stock to the counted figures and see what is missing.
+// ---------------------------------------------------------------------------
+export const stockTakes = mysqlTable(
+  'stock_takes',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    /** open | completed | cancelled */
+    status: varchar('status', { length: 16 }).notNull().default('open'),
+    note: varchar('note', { length: 255 }),
+    createdBy: varchar('created_by', { length: 255 })
+      .notNull()
+      .references(() => user.id),
+    completedBy: varchar('completed_by', { length: 255 }).references(() => user.id),
+    createdAt: ts('created_at').notNull().default(nowSql),
+    completedAt: ts('completed_at'),
+  },
+  (t) => [
+    check('stock_takes_status_check', sql`${t.status} IN ('open', 'completed', 'cancelled')`),
+    index('stock_takes_status_idx').on(t.status),
+  ],
+);
+
+export const stockTakeItems = mysqlTable(
+  'stock_take_items',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    stockTakeId: bigint('stock_take_id', { mode: 'number' })
+      .notNull()
+      .references(() => stockTakes.id, { onDelete: 'cascade' }),
+    productId: bigint('product_id', { mode: 'number' })
+      .notNull()
+      .references(() => products.id),
+    countedQty: int('counted_qty').notNull(),
+    /** System stock when the count was applied (filled on completion). */
+    expectedQty: int('expected_qty'),
+    /** Cost price when applied, to value the difference. */
+    unitCost: decimal('unit_cost', { precision: 12, scale: 2 }),
+    updatedAt: ts('updated_at')
+      .notNull()
+      .default(nowSql)
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check('stock_take_items_counted_check', sql`${t.countedQty} >= 0`),
+    unique('stock_take_items_take_product_unique').on(t.stockTakeId, t.productId),
+  ],
+);
 
 // ---------------------------------------------------------------------------
 // Tills (browsers that bill) and checks for bills made while offline

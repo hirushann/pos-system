@@ -19,6 +19,7 @@ import {
   Wallet,
   Contact,
   CloudOff,
+  ClipboardCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/sidebar-context';
@@ -54,6 +55,7 @@ const navItems: NavItem[] = [
   { title: 'Products', href: '/products', icon: Package },
   { title: 'Labels', href: '/labels', icon: Printer, ownerOnly: true },
   { title: 'Inventory', href: '/inventory', icon: Boxes },
+  { title: 'Stock-take', href: '/inventory/stock-take', icon: ClipboardCheck },
   { title: 'Sales', href: '/sales', icon: Receipt },
   { title: 'Cash-up', href: '/cash-up', icon: Wallet },
   { title: 'Customers', href: '/customers', icon: Contact },
@@ -86,7 +88,10 @@ export function AppSidebar({
       <nav className="flex flex-col gap-1 px-2 py-4">
         {visibleItems.map((item) => {
           const Icon = item.icon;
-          const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
+          // The longest matching link wins, so /inventory/stock-take lights up Stock-take, not Inventory
+          const matches = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+          const isActive =
+            matches(item.href) && !visibleItems.some((o) => o.href.length > item.href.length && matches(o.href));
 
           const linkContent = (
             <Link

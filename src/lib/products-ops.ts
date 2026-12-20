@@ -17,6 +17,7 @@ import {
   vehicleMakes,
   vehicleModels,
   suppliers,
+  stockTakeItems,
 } from '@/src/db/schema';
 import { requireUser, assertOwner } from '@/src/lib/auth-guards';
 import { normalizeUnit } from '@/src/lib/unit';
@@ -448,6 +449,9 @@ export async function deleteOrDeactivateProduct(
       await tx
         .delete(productPartNumbers)
         .where(eq(productPartNumbers.productId, productId));
+
+      // Counts of it on stock-takes (none changed its stock, or there'd be a movement above)
+      await tx.delete(stockTakeItems).where(eq(stockTakeItems.productId, productId));
 
       // Delete product
       await tx.delete(products).where(eq(products.id, productId));

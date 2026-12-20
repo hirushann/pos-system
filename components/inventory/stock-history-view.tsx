@@ -97,6 +97,12 @@ export function StockHistoryView({
             Returned to supplier
           </Badge>
         );
+      case 'stocktake':
+        return (
+          <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30 font-medium">
+            Stock-take
+          </Badge>
+        );
       case 'adjustment':
         return (
           <Badge variant="secondary" className="font-medium">
