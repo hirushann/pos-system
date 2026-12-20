@@ -54,3 +54,4 @@ next-env.d.ts
 /admin-login.txt
 /.claude/launch.json
 /cashier-login.txt
+/owner-login.txt
