@@ -268,7 +268,15 @@ gunzip -c backups/pos_backup_<timestamp>.sql.gz | mysql -u root -p pos_dev_resto
 
 ---
 
+## Printing 80 mm bills
+
+Bills print on an 80 mm thermal roll by default (**Settings → Invoice template → Paper size**). After a sale, **Print** opens the bill and the browser's print dialog. The printed page is sized to the bill itself (80 mm wide, exactly as long as the bill), so the printer cuts right under it and the browser adds no header or footer. On the till PC, pick the receipt printer once in Chrome's print dialog; Chrome remembers it.
+
+---
+
 ## Printing on the Epson LQ-310 (fan-fold, 9.5 x 5.5 in)
+
+To use this instead of the 80 mm bill, set **Paper size** to fan-fold in Settings.
 
 There are two ways to print an invoice:
 

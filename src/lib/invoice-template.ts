@@ -59,9 +59,9 @@ export const invoiceTemplateSchema = z.object({
 
 export type InvoiceTemplate = z.infer<typeof invoiceTemplateSchema>;
 
-/** The current invoice exactly as it printed before templates existed. */
+/** What a new shop prints until the owner changes it: the 80 mm thermal bill. */
 export const DEFAULT_INVOICE_TEMPLATE: InvoiceTemplate = {
-  paperSize: 'fanfold',
+  paperSize: 'thermal80',
   showLogo: true,
   showCustomer: true,
   showCashier: true,

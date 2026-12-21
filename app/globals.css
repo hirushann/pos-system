@@ -130,8 +130,9 @@
 }
 
 @media print {
+  /* No margin, so the browser prints no header/footer. The 80 mm bill sets its own page size
+     (src/lib/thermal-page.ts); other pages set theirs. */
   @page {
-    size: 80mm auto;
     margin: 0;
   }
   body {

@@ -23,7 +23,7 @@ describe('invoice template', () => {
       paperSize: 'a4',
       showLogo: false,
     });
-    expect(parseInvoiceTemplate({ paperSize: 'letter' }).paperSize).toBe('fanfold');
+    expect(parseInvoiceTemplate({ paperSize: 'letter' }).paperSize).toBe('thermal80');
   });
 
   it('refuses more than 3 header lines when saving', () => {

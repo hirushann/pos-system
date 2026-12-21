@@ -8,6 +8,7 @@ import { formatAmount } from '@/src/lib/money';
 import type { ReceiptData } from '@/src/actions/sales';
 import { isPlaceholderLogo, logoUrl } from '@/src/lib/logo';
 import { billUnitLabel } from '@/src/lib/unit';
+import { fitPageToBill } from '@/src/lib/thermal-page';
 import { PRICE_LEVEL_LABELS } from '@/src/lib/price-levels';
 import {
   DEFAULT_INVOICE_TEMPLATE,
@@ -81,17 +82,24 @@ export function ReceiptView({
   // Automatically trigger print on mount
   React.useEffect(() => {
     if (preview) return;
+    // The page is sized to the bill however printing starts (button, Ctrl+P, auto-print)
+    const fit = () => fitPageToBill();
+    window.addEventListener('beforeprint', fit);
     const timer = setTimeout(async () => {
       try {
         // Wait for the logo to be decoded so it is in the printout
         await Promise.all(Array.from(document.images).map((img) => img.decode().catch(() => undefined)));
+        fitPageToBill();
         window.print();
       } catch {
         // User may have cancelled or browser blocked
       }
     }, 400);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('beforeprint', fit);
+    };
   }, [preview]);
 
   return (
@@ -106,7 +114,14 @@ export function ReceiptView({
             </Link>
           </Button>
 
-          <Button onClick={() => window.print()} size="sm" className="gap-1.5 text-xs font-semibold shadow-xs">
+          <Button
+            onClick={() => {
+              fitPageToBill();
+              window.print();
+            }}
+            size="sm"
+            className="gap-1.5 text-xs font-semibold shadow-xs"
+          >
             <Printer className="h-3.5 w-3.5" />
             <span>Print Receipt</span>
           </Button>
@@ -115,6 +130,7 @@ export function ReceiptView({
 
       {/* 80mm thermal bill. Printers lose ~4 mm at each edge, so the content sits inside 72 mm. */}
       <div
+        data-thermal-bill
         className="w-[80mm] bg-white text-black px-[4mm] py-[5mm] text-[12px] leading-snug shadow-md border rounded-sm print:m-0 print:border-none print:shadow-none print:rounded-none print:py-[2mm]"
         style={{ fontFamily: '"Times New Roman", Times, Georgia, serif', fontVariantNumeric: 'tabular-nums' }}
       >
