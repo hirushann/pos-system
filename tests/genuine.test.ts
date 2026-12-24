@@ -81,6 +81,13 @@ describe('genuine vs non-genuine at checkout (pos_test)', () => {
     expect(genuine.counterparts?.[0].price).toBe('7000.00');
     const copy = rows.find((r) => r.id === seed.product2Id)!;
     expect(copy.counterparts?.map((c) => c.id)).toEqual([seed.product1Id]);
+    // Cost price goes to the owner only, for the part and its counterpart
+    expect(genuine.costPrice).toBeUndefined();
+    expect(genuine.counterparts?.[0].costPrice).toBeUndefined();
+    const forOwner = (await searchCheckoutParts({ query: '04465-TEST1' }, { withCost: true })).find((r) => r.id === seed.product1Id)!;
+    expect(forOwner.costPrice).toMatch(/^\d+\.\d{2}$/);
+    expect(forOwner.counterparts?.[0].costPrice).toMatch(/^\d+\.\d{2}$/);
+
     // product3 shares no number: nothing to compare
     const plain = await searchCheckoutParts({ query: '04465-TEST3' });
     expect(plain[0].counterparts).toBeUndefined();

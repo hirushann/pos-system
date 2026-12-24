@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default async function CheckoutPage() {
   const { user } = await requireUser();
-  const initialData = await getCheckoutInitialData();
+  const initialData = await getCheckoutInitialData({ withCost: user.role === 'owner' });
 
   return (
     <div className="h-full">

@@ -153,15 +153,15 @@ async function findSaleByClientId(
 export async function searchPartsAction(
   params: SearchPartsInput,
 ): Promise<CheckoutPartItem[]> {
-  // Cashiers and owners can search parts
-  await requireUser();
+  // Cashiers and owners can search parts; only the owner gets cost prices
+  const { user } = await requireUser();
 
   const parsed = searchPartsInputSchema.safeParse(params);
   if (!parsed.success) {
     return [];
   }
 
-  return searchCheckoutParts(parsed.data);
+  return searchCheckoutParts(parsed.data, { withCost: user.role === 'owner' });
 }
 
 // ============================================================================

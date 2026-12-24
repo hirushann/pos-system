@@ -28,8 +28,18 @@ export interface CheckoutPartItem {
   alternateNumbers: string[];
   /** Genuine (original manufacturer) part. */
   isGenuine: boolean;
+  /** Cost price, sent to the owner only (left out for cashiers). */
+  costPrice?: string;
   /** The other kind of the same part (shares a part number), best first. */
   counterparts?: CheckoutPartItem[];
+}
+
+/** Removes cost prices, so a cashier's browser never receives them. */
+function dropCost(items: CheckoutPartItem[]): void {
+  for (const item of items) {
+    delete item.costPrice;
+    if (item.counterparts) dropCost(item.counterparts);
+  }
 }
 
 export interface VehicleMakeOption {
@@ -59,7 +69,7 @@ export interface CheckoutInitialData {
  * Loads shop settings, vehicle makes/models for fitment filtering,
  * and the first 20 active products for the checkout terminal.
  */
-export async function getCheckoutInitialData(): Promise<CheckoutInitialData> {
+export async function getCheckoutInitialData(opts: { withCost?: boolean } = {}): Promise<CheckoutInitialData> {
   // 1. Fetch store settings
   const [storeSettings] = await db
     .select({
@@ -101,7 +111,7 @@ export async function getCheckoutInitialData(): Promise<CheckoutInitialData> {
   }));
 
   // 3. Initial top 20 active products
-  const initialProducts = await searchCheckoutParts({ limit: 20 });
+  const initialProducts = await searchCheckoutParts({ limit: 20 }, opts);
 
   return {
     settings: storeSettings ?? {
@@ -133,6 +143,7 @@ export interface SearchCheckoutPartsParams {
  */
 export async function searchCheckoutParts(
   params: SearchCheckoutPartsParams,
+  opts: { withCost?: boolean } = {},
 ): Promise<CheckoutPartItem[]> {
   const limit = Math.max(1, Math.min(params.limit || 20, 50));
   const conditions = [eq(products.isActive, true)];
@@ -215,6 +226,7 @@ export async function searchCheckoutParts(
       wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
       isGenuine: products.isGenuine,
+      costPrice: products.costPrice,
     })
     .from(products)
     .leftJoin(brands, eq(products.brandId, brands.id))
@@ -229,6 +241,7 @@ export async function searchCheckoutParts(
   const altMap = await alternateNumbersOf(rows.map((r) => r.id));
   const results: CheckoutPartItem[] = rows.map((r) => ({ ...r, alternateNumbers: altMap.get(r.id) || [] }));
   await attachCounterparts(results);
+  if (!opts.withCost) dropCost(results);
   return results;
 }
 
@@ -251,7 +264,9 @@ async function alternateNumbersOf(productIds: number[]): Promise<Map<number, str
 export async function findCounterparts(item: CheckoutPartItem): Promise<CheckoutPartItem[]> {
   const copy = { ...item, counterparts: undefined };
   await attachCounterparts([copy]);
-  return copy.counterparts ?? [];
+  const found = copy.counterparts ?? [];
+  dropCost(found);
+  return found;
 }
 
 /**
@@ -277,6 +292,7 @@ async function attachCounterparts(results: CheckoutPartItem[]): Promise<void> {
       wholesalePrice: products.wholesalePrice,
       stockQty: products.stockQty,
       isGenuine: products.isGenuine,
+      costPrice: products.costPrice,
     })
     .from(products)
     .leftJoin(brands, eq(products.brandId, brands.id))

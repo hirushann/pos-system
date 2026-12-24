@@ -448,8 +448,15 @@ export function CheckoutSearchPanel({
                         <GenuineBadge item={c} always />
                         <span className="font-mono font-semibold">{c.partNumber}</span>
                         {c.brandName && <span className="text-muted-foreground truncate">{c.brandName}</span>}
-                        <span className="ml-auto font-mono font-bold tabular-nums">
-                          {formatLKR(priceForLevel(c, priceLevel, levelDefaults))}
+                        <span className="ml-auto text-right">
+                          <span className="block font-mono font-bold tabular-nums">
+                            {formatLKR(priceForLevel(c, priceLevel, levelDefaults))}
+                          </span>
+                          {c.costPrice !== undefined && (
+                            <span className="block font-mono text-[10px] text-muted-foreground tabular-nums">
+                              Cost {formatLKR(c.costPrice)}
+                            </span>
+                          )}
                         </span>
                         <span className={`font-mono tabular-nums ${cOut ? 'text-destructive' : 'text-muted-foreground'}`}>
                           {cOut ? 'out of stock' : `${c.stockQty} ${c.unit}`}
@@ -503,6 +510,11 @@ export function CheckoutSearchPanel({
                     {priceLevel !== 'retail' && (
                       <div className="text-[10px] text-muted-foreground">
                         {PRICE_LEVEL_LABELS[priceLevel]} · retail {formatLKR(item.price)}
+                      </div>
+                    )}
+                    {item.costPrice !== undefined && (
+                      <div className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        Cost {formatLKR(item.costPrice)}
                       </div>
                     )}
                   </div>
