@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Loader2, Store, Receipt, Percent, Save, ImageIcon, Upload, Trash2, FileText, Users } from 'lucide-react';
+import { Loader2, Store, Receipt, Percent, Save, ImageIcon, Trash2, FileText, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -19,6 +19,7 @@ import {
 } from '@/src/lib/invoice-template';
 import { updateSettings, uploadLogo, removeLogo, type SettingsData } from '@/src/actions/settings';
 import { logoUrl } from '@/src/lib/logo';
+import { prepareLogo } from '@/src/lib/logo-resize';
 import { InvoicePreview } from '@/components/settings/invoice-preview';
 
 interface SettingsFormProps {
@@ -415,7 +416,7 @@ export function SettingsForm({ initialData }: SettingsFormProps) {
   );
 }
 
-/** Upload or remove the company logo. Saves on its own, apart from the form's Save button. */
+/** Upload or remove the company logo. Choosing an image saves it at once, apart from the form's Save button. */
 function LogoCard({
   preview,
   setPreview,
@@ -436,27 +437,33 @@ function LogoCard({
       const res = await action();
       if (!res.success) {
         toast.error(res.error || 'Failed to update the logo');
+        setPreview(null);
+        if (inputRef.current) inputRef.current.value = '';
         return;
       }
       toast.success(res.message);
       // Full reload so every logo on the page (sidebar, header) fetches the new image
       window.location.reload();
     } catch (err: unknown) {
+      setPreview(null);
+      if (inputRef.current) inputRef.current.value = '';
       toast.error(err instanceof Error ? err.message : 'An unexpected error occurred');
     } finally {
       setBusy(false);
     }
   };
 
-  const handleUpload = () => {
-    const file = inputRef.current?.files?.[0];
-    if (!file) {
-      toast.error('Choose an image file first');
-      return;
-    }
-    const formData = new FormData();
-    formData.append('logo', file);
-    void run(() => uploadLogo(formData));
+  /** Shrinks the image if needed, shows it, and saves it straight away. */
+  const handlePick = (file: File | undefined) => {
+    if (!file) return;
+    void run(async () => {
+      const blob = await prepareLogo(file);
+      setPreview(URL.createObjectURL(blob));
+      const formData = new FormData();
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : 'png';
+      formData.append('logo', blob, `logo.${ext}`);
+      return uploadLogo(formData);
+    });
   };
 
   return (
@@ -467,7 +474,8 @@ function LogoCard({
           Company Logo
         </CardTitle>
         <CardDescription className="text-xs">
-          Shown on the login page, the sidebar and header, printed invoices and PDF reports. PNG or JPEG, up to 1 MB. A square logo on a white or transparent background works best.
+          Shown on the login page, the sidebar and header, printed invoices and PDF reports. Choosing an image saves it
+          straight away. Large images are made smaller for you. A square logo on a white or transparent background works best.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
@@ -488,19 +496,17 @@ function LogoCard({
             ref={inputRef}
             id="logo"
             type="file"
-            accept="image/png,image/jpeg"
+            accept="image/*"
             disabled={busy}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              setPreview(file ? URL.createObjectURL(file) : null);
-            }}
+            onChange={(e) => handlePick(e.target.files?.[0])}
             className="h-10 cursor-pointer"
           />
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" onClick={handleUpload} disabled={busy || !preview} className="gap-1.5">
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-              Upload Logo
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {busy && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Saving the logo...
+              </span>
+            )}
             <Button
               type="button"
               size="sm"

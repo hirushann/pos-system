@@ -12,8 +12,11 @@ export async function GET(request: NextRequest) {
   if (!logo) {
     const name = request.nextUrl.searchParams.get('fallback');
     const fallback = name && name in DEFAULT_LOGOS ? (name as LogoFallback) : 'emblem';
-    return NextResponse.redirect(new URL(DEFAULT_LOGOS[fallback], request.url), {
-      headers: { 'Cache-Control': 'no-cache' },
+    // A relative address: behind the live server's proxy, request.url is the app's own
+    // internal address (https://localhost:3003), which browsers cannot open
+    return new NextResponse(null, {
+      status: 307,
+      headers: { Location: DEFAULT_LOGOS[fallback], 'Cache-Control': 'no-cache' },
     });
   }
 
