@@ -122,7 +122,7 @@ export interface CreditDueSummary {
   overdueCustomers: number;
   dueSoon: string;
   dueSoonCustomers: number;
-  /** Customers with something overdue or due soon: most days late first, then soonest due. */
+  /** Everyone who owes: most days late first, then soonest due. */
   customers: CustomerDue[];
 }
 
@@ -165,7 +165,7 @@ export function summarizeCreditDue(
     customersOwing += 1;
     if (cOverdue.greaterThan(0)) overdueCustomers += 1;
     if (cSoon.greaterThan(0)) dueSoonCustomers += 1;
-    if (cOverdue.greaterThan(0) || cSoon.greaterThan(0)) {
+    {
       customers.push({
         customerId: r.customerId,
         name: r.name,

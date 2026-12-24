@@ -63,7 +63,7 @@ describe('due dates on customer credit', () => {
     expect(openBills([bill(8, '2026-12-11', null, '700.00')], '0', today)[0]).toMatchObject({ dueDate: '2026-12-11', daysLate: 10 });
   });
 
-  it('rolls customers up: overdue, due within 7 days, most days late first', () => {
+  it('rolls customers up: overdue, due within 7 days, everyone who owes with their next due date', () => {
     const today = '2026-12-21';
     const summary = summarizeCreditDue(
       [
@@ -87,11 +87,12 @@ describe('due dates on customer credit', () => {
       dueSoon: '1600.00',
       dueSoonCustomers: 2,
     });
-    // C Auto is not due for a month, so is not on the to-collect list
-    expect(summary.customers.map((c) => [c.name, c.daysLate, c.overdue, c.dueSoon])).toEqual([
-      ['A Garage', 20, '5000.00', '0.00'],
-      ['D Lanka', 3, '900.00', '100.00'],
-      ['B Motors', 0, '0.00', '1500.00'],
+    // Everyone who owes is listed; C Auto, not due for a month, comes last
+    expect(summary.customers.map((c) => [c.name, c.daysLate, c.owed, c.overdue, c.dueSoon, c.nextDueDate])).toEqual([
+      ['A Garage', 20, '5000.00', '5000.00', '0.00', '2026-12-01'],
+      ['D Lanka', 3, '1000.00', '900.00', '100.00', '2026-12-18'],
+      ['B Motors', 0, '1500.00', '0.00', '1500.00', '2026-12-25'],
+      ['C Auto', 0, '800.00', '0.00', '0.00', '2027-01-19'],
     ]);
   });
 });

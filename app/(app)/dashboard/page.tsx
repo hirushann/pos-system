@@ -28,7 +28,10 @@ import { getPaginatedSales } from '@/src/data/sales';
 import { getPayablesSummary } from '@/src/data/suppliers';
 import { countOpenOfflineFlags } from '@/src/lib/offline-ops';
 import { getCreditDueSummary } from '@/src/lib/customer-ops';
-import { DUE_SOON_DAYS, formatDueDate } from '@/src/lib/credit-due';
+import { DUE_SOON_DAYS, daysBetween, formatDueDate } from '@/src/lib/credit-due';
+
+/** Customers shown in the "Customers who owe" list before "and N more". */
+const CREDIT_ROWS = 10;
 import { formatAmount, formatLKR } from '@/src/lib/money';
 import { addDays } from '@/src/lib/supplier-payables';
 import { OverviewCards } from '@/components/reports/overview-cards';
@@ -222,45 +225,64 @@ export default async function DashboardPage() {
 
         <Card className="shadow-xs xl:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-base font-semibold">Credit to collect</CardTitle>
-            <span className="text-xs text-muted-foreground">Overdue first, then due in the next {DUE_SOON_DAYS} days</span>
+            <CardTitle className="text-base font-semibold">Customers who owe</CardTitle>
+            <span className="text-xs text-muted-foreground">Late first, then by due date. Call them before it falls due.</span>
           </CardHeader>
           <CardContent>
             {credit.customers.length === 0 ? (
-              <Empty text={`No customer credit is overdue or due in the next ${DUE_SOON_DAYS} days.`} />
+              <Empty text="No customer owes anything on credit." />
             ) : (
-              <ul className="divide-y">
-                {credit.customers.slice(0, 8).map((c) => (
-                  <li key={c.customerId}>
-                    <Link href={`/customers/${c.customerId}`} className="flex items-center justify-between gap-3 py-2.5 text-sm hover:opacity-80">
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">{c.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {[c.phone, `owes ${formatLKR(c.owed)} in all`].filter(Boolean).join(' · ')}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3">
-                        {c.daysLate > 0 ? (
-                          <Badge className="border-0 bg-red-500/15 text-red-700 dark:text-red-400">
-                            {c.daysLate} day{c.daysLate === 1 ? '' : 's'} late
-                          </Badge>
-                        ) : (
-                          <Badge className="border-0 bg-amber-500/15 text-amber-700 dark:text-amber-400">
-                            {c.nextDueDate === today ? 'Due today' : `Due ${c.nextDueDate ? formatDueDate(c.nextDueDate) : ''}`}
-                          </Badge>
-                        )}
-                        <span className="w-28 text-right font-mono text-xs font-semibold">
-                          {formatLKR(c.daysLate > 0 ? c.overdue : c.dueSoon)}
-                        </span>
-                      </div>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_7.5rem] gap-3 border-b pb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <span>Customer</span>
+                  <span className="text-right">Due date</span>
+                  <span className="text-right">Owes</span>
+                </div>
+                <ul className="divide-y">
+                  {credit.customers.slice(0, CREDIT_ROWS).map((c) => {
+                    const inDays = c.nextDueDate ? daysBetween(today, c.nextDueDate) : null;
+                    return (
+                      <li key={c.customerId}>
+                        <Link
+                          href={`/customers/${c.customerId}`}
+                          className="grid grid-cols-[minmax(0,1fr)_auto_7.5rem] items-center gap-3 py-2.5 text-sm hover:opacity-80"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">{c.name}</p>
+                            <p className="truncate text-xs text-muted-foreground">{c.phone || 'No phone number'}</p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1">
+                            <span className="text-xs font-medium">{c.nextDueDate ? formatDueDate(c.nextDueDate) : '-'}</span>
+                            {c.daysLate > 0 ? (
+                              <Badge className="border-0 bg-red-500/15 text-red-700 dark:text-red-400">
+                                {c.daysLate} day{c.daysLate === 1 ? '' : 's'} late
+                              </Badge>
+                            ) : inDays === 0 ? (
+                              <Badge className="border-0 bg-amber-500/15 text-amber-700 dark:text-amber-400">Due today</Badge>
+                            ) : inDays !== null && inDays <= DUE_SOON_DAYS ? (
+                              <Badge className="border-0 bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                                In {inDays} day{inDays === 1 ? '' : 's'}
+                              </Badge>
+                            ) : inDays !== null ? (
+                              <Badge variant="secondary">In {inDays} days</Badge>
+                            ) : null}
+                          </div>
+                          <div className="text-right">
+                            <p className="font-mono text-sm font-semibold">{formatLKR(c.owed)}</p>
+                            {Number(c.overdue) > 0 && Number(c.overdue) < Number(c.owed) && (
+                              <p className="text-[11px] text-red-600 dark:text-red-400">{formatLKR(c.overdue)} late</p>
+                            )}
+                          </div>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
-            {credit.customers.length > 8 && (
+            {credit.customers.length > CREDIT_ROWS && (
               <p className="pt-2 text-xs text-muted-foreground">
-                and {credit.customers.length - 8} more. Open <Link href="/customers" className="text-primary hover:underline">Customers</Link> to see everyone who owes.
+                and {credit.customers.length - CREDIT_ROWS} more. Open <Link href="/customers" className="text-primary hover:underline">Customers</Link> to see everyone who owes.
               </p>
             )}
           </CardContent>
