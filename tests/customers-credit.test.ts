@@ -267,6 +267,38 @@ describe('customers, price levels and credit sales (pos_test)', () => {
     expect(closed.data!.expectedCash).toBe('12000.00');
     expect(closed.data!.difference).toBe('0.00');
   });
+
+  it('a credit bill paid the next day: no cash on the bill day, the payment is cash on the day it comes in', async () => {
+    const customerId = await garage(null);
+    const sale = await executeCompleteSale(creditSale(seed.product1Id, 1, customerId), TEST_CASHIER); // 4500 on account
+    expect(sale.success).toBe(true);
+    // The bill was made yesterday
+    await db
+      .update(sales)
+      .set({ createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+      .where(eq(sales.id, sale.data!.saleId));
+    const today = getColomboDateString();
+    const yesterday = getColomboDateString(new Date(Date.now() - 24 * 60 * 60 * 1000));
+
+    const billDay = await getDayCashFigures(yesterday);
+    expect(billDay.cashSales).toBe('0.00');
+    expect(billDay.cashReceived).toBe('0.00');
+    const closedBillDay = await executeCloseCashUp({ openingFloat: '2000', countedCash: '2000' }, TEST_OWNER, yesterday);
+    expect(closedBillDay.data!.expectedCash).toBe('2000.00');
+
+    // The customer pays it in cash today
+    await recordCustomerPaymentOp({ customerId, amount: '4500', method: 'cash' }, TEST_CASHIER);
+    expect(await balance(customerId)).toBe('0.00');
+    const payDay = await getDayCashFigures(today);
+    expect(payDay.cashSales).toBe('0.00');
+    expect(payDay.cashReceived).toBe('4500.00');
+    const closedPayDay = await executeCloseCashUp({ openingFloat: '2000', countedCash: '6500' }, TEST_OWNER, today);
+    expect(closedPayDay.data!.expectedCash).toBe('6500.00');
+    expect(closedPayDay.data!.difference).toBe('0.00');
+
+    // Yesterday's closed cash-up is not changed by today's payment
+    expect((await getDayCashFigures(yesterday)).cashReceived).toBe('0.00');
+  });
 });
 
 describe('customer payments, phone numbers and bounced cheques (pos_test)', () => {
