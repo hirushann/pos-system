@@ -15,7 +15,6 @@ import {
   saleReturns,
   stockMovements,
   settings,
-  receiptCounters,
   user,
   customers,
 } from '@/src/db/schema';
@@ -25,7 +24,8 @@ import { requireUser, assertOwner } from '@/src/lib/auth-guards';
 import { getColomboDateString } from '@/src/lib/dates';
 import { defaultDueDate, dueDateProblem } from '@/src/lib/credit-due';
 import { searchCheckoutParts, type CheckoutPartItem } from '@/src/data/checkout';
-import { and, eq, sql, inArray, asc } from 'drizzle-orm';
+import { takeNextBillNumber } from '@/src/lib/bill-numbers';
+import { and, eq, inArray, asc } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import Decimal from 'decimal.js';
 import { maxChangeFor } from '@/src/lib/cash-payment';
@@ -393,7 +393,7 @@ async function executeCompleteSaleUnlogged(
         customerBalance = owedAfter.toFixed(2);
       }
 
-      // 6. Generate gap-free receipt number for current year in Asia/Colombo
+      // 6. Today's date in Asia/Colombo (for the credit due date)
       const colomboDateStr = getColomboDateString(new Date());
 
       // 5c. Credit: when it should be paid by (the cashier's date, or the customer's days to pay)
@@ -403,24 +403,8 @@ async function executeCompleteSaleUnlogged(
         const problem = dueDateProblem(dueDate, colomboDateStr);
         if (problem) throw new Error(problem);
       }
-      const currentYear = parseInt(colomboDateStr.split('-')[0], 10);
-
-      // Atomic upsert: the row lock taken here is held until commit, so the
-      // read-back below always sees this transaction's number (gap-free).
-      await tx
-        .insert(receiptCounters)
-        .values({ year: currentYear, lastNumber: 1 })
-        .onDuplicateKeyUpdate({
-          set: { lastNumber: sql`${receiptCounters.lastNumber} + 1` },
-        });
-
-      const [counterRow] = await tx
-        .select({ lastNumber: receiptCounters.lastNumber })
-        .from(receiptCounters)
-        .where(eq(receiptCounters.year, currentYear));
-
-      const lastNumber = Number(counterRow.lastNumber);
-      const receiptNumber = `INV-${currentYear}-${String(lastNumber).padStart(6, '0')}`;
+      // One running bill number (INV-5028, INV-5029, ...), taken under a row lock so it is gap-free
+      const receiptNumber = await takeNextBillNumber(tx);
 
       // 7. Insert the sale record
       const [insertedSale] = await tx

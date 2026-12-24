@@ -1,5 +1,6 @@
 import { count, eq } from 'drizzle-orm';
 import { db, closeDb } from './index';
+import { RUNNING_SERIES } from '../lib/bill-numbers';
 import {
   categories,
   brands,
@@ -75,14 +76,13 @@ async function seed() {
       });
 
     // -------------------------------------------------------------------------
-    // Receipt Counter for current year
+    // Bill number counter (one running number, see src/lib/bill-numbers.ts)
     // -------------------------------------------------------------------------
-    const currentYear = new Date().getFullYear();
     await tx
       .insert(receiptCounters)
       .ignore()
       .values({
-        year: currentYear,
+        year: RUNNING_SERIES,
         lastNumber: 0,
       });
 

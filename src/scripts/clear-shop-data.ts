@@ -133,7 +133,8 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  console.log('Done. The shop data is cleared; the next bill will be INV-<year>-000001.');
+  console.log('Done. The shop data is cleared; the next bill will be INV-1.');
+  console.log('To carry on from your old system, set the next bill number in Settings > Bill numbers.');
 }
 
 main()

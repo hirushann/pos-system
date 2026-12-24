@@ -9,6 +9,7 @@ import {
   type InvoiceTemplate,
 } from '@/src/lib/invoice-template';
 import { labelSizeSchema, type LabelSize } from '@/src/lib/label-size';
+import { formatBillNumber, setNextBillNumber } from '@/src/lib/bill-numbers';
 import { db } from '@/src/db';
 import { settings } from '@/src/db/schema';
 import { requireOwner } from '@/src/lib/auth-guards';
@@ -269,6 +270,25 @@ export async function removeLogo(): Promise<SimpleResult> {
     return { success: true, message: 'Logo removed. The default logo is shown again.' };
   } catch (err: unknown) {
     return { success: false, error: mapDatabaseError(err, 'Failed to remove the logo.') };
+  }
+}
+
+/** Sets the number the next online bill gets (to carry on from the shop's old system). */
+export async function saveNextBillNumber(next: number): Promise<SimpleResult> {
+  const { user: me } = await requireOwner();
+  try {
+    const res = await setNextBillNumber(next);
+    if (!res.success) return { success: false, error: res.error };
+    await logActivity(me, {
+      action: 'settings.bill_number',
+      area: 'settings',
+      summary: `Set the next bill number to ${formatBillNumber(next)}`,
+      changes: [{ field: 'Next bill', from: formatBillNumber(res.previousNext ?? 1), to: formatBillNumber(next) }],
+    });
+    revalidatePath('/settings');
+    return { success: true, message: `The next bill will be ${formatBillNumber(next)}.` };
+  } catch (err: unknown) {
+    return { success: false, error: mapDatabaseError(err, 'Could not save the bill number.') };
   }
 }
 

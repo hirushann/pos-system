@@ -94,7 +94,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
 
     expect(saleResult.success).toBe(true);
     expect(saleResult.data).toBeDefined();
-    expect(saleResult.data?.receiptNumber).toMatch(/^INV-\d{4}-000001$/);
+    expect(saleResult.data?.receiptNumber).toBe('INV-1');
     expect(saleResult.data?.subtotal).toBe('10000.00');
     expect(saleResult.data?.total).toBe('10000.00');
     expect(saleResult.data?.changeGiven).toBe('0.00');
@@ -223,7 +223,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       TEST_CASHIER,
     );
     expect(res1.success).toBe(true);
-    expect(res1.data?.receiptNumber).toMatch(/000001$/);
+    expect(res1.data?.receiptNumber).toBe('INV-1');
 
     // Step 2: Failed sale (product 3 is out of stock, stock = 0)
     const resFailed = await executeCompleteSale(
@@ -250,7 +250,7 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       TEST_CASHIER,
     );
     expect(res2.success).toBe(true);
-    expect(res2.data?.receiptNumber).toMatch(/000002$/);
+    expect(res2.data?.receiptNumber).toBe('INV-2');
 
     // Check receipt_counters table directly
     const [counter] = await db.select().from(receiptCounters);
