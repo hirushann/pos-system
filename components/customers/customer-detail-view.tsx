@@ -23,10 +23,11 @@ import {
 import { formatAmount, formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp, getColomboDateString } from '@/src/lib/dates';
 import { PRICE_LEVEL_LABELS, type PriceLevel } from '@/src/lib/price-levels';
-import { deleteCustomerPayment, recordCustomerPayment } from '@/src/actions/customers';
+import { deleteCustomer, deleteCustomerPayment, recordCustomerPayment } from '@/src/actions/customers';
 import type { LedgerEntry } from '@/src/lib/customer-ops';
 import { daysBetween, formatDueDate, type OpenBill } from '@/src/lib/credit-due';
 import { CustomerFormDialog } from './customer-form-dialog';
+import { ConfirmDialog } from '@/components/suppliers/confirm-dialog';
 
 const METHOD_LABEL: Record<string, string> = {
   cash: 'Cash',
@@ -158,6 +159,8 @@ export function CustomerDetailView({ customer, balance, ledger, openBills, isOwn
   const router = useRouter();
   const [editing, setEditing] = React.useState(false);
   const [paying, setPaying] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  const hasHistory = ledger.length > 0;
   const owes = new Decimal(balance);
   const overdueBills = openBills.filter((b) => b.overdue);
   const overdue = overdueBills.reduce((sum, b) => sum.plus(b.unpaid), new Decimal(0));
@@ -194,6 +197,17 @@ export function CustomerDetailView({ customer, balance, ledger, openBills, isOwn
           {isOwner && (
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>
               <Pencil className="h-3.5 w-3.5" /> Edit
+            </Button>
+          )}
+          {isOwner && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 text-muted-foreground hover:text-destructive"
+              onClick={() => setDeleting(true)}
+              aria-label="Delete customer"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
             </Button>
           )}
           <Button size="sm" className="gap-1.5" onClick={() => setPaying(true)} disabled={!owes.greaterThan(0)}>
@@ -329,6 +343,34 @@ export function CustomerDetailView({ customer, balance, ledger, openBills, isOwn
         Sales on credit, and cheque sales whose cheque bounced, add to what the customer owes; credit returns come off
         it. Other sales and cash refunds are listed for reference.
       </p>
+
+      {isOwner && (
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={setDeleting}
+          title={hasHistory ? `Make ${customer.name} inactive?` : `Delete ${customer.name}?`}
+          description={
+            hasHistory
+              ? `${customer.name} has bills or payments, so they cannot be deleted: that would lose their history${
+                  owes.greaterThan(0) ? ` and the ${formatLKR(balance)} they owe` : ''
+                }. They will be made inactive instead: hidden from the customer list at checkout, but kept here with all their bills. You can switch them back on with Edit.`
+              : `${customer.name} has no bills or payments, so they are deleted for good.`
+          }
+          confirmLabel={hasHistory ? 'Make inactive' : 'Delete customer'}
+          onConfirm={async () => {
+            const res = await deleteCustomer(customer.id);
+            if (!res.success) return res.error ?? 'Could not delete the customer.';
+            if (res.data?.actionTaken === 'deleted') {
+              toast.success(`${customer.name} deleted.`);
+              router.replace('/customers');
+            } else {
+              toast.success(`${customer.name} is now inactive. Their bills and balance are kept.`);
+            }
+            router.refresh();
+            return null;
+          }}
+        />
+      )}
 
       <PaymentDialog key={balance} customerId={customer.id} owes={balance} open={paying} onOpenChange={setPaying} isOwner={isOwner} />
       {isOwner && (

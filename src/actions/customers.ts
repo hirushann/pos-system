@@ -7,6 +7,7 @@ import {
   updateCustomerOp,
   recordCustomerPaymentOp,
   deleteCustomerPaymentOp,
+  deleteCustomerOp,
   listCustomers,
   type OpResult,
 } from '@/src/lib/customer-ops';
@@ -36,6 +37,11 @@ export async function recordCustomerPayment(input: unknown) {
 export async function deleteCustomerPayment(paymentId: number) {
   const { user } = await requireUser();
   return refresh(await deleteCustomerPaymentOp(paymentId, user));
+}
+
+export async function deleteCustomer(customerId: number) {
+  const { user } = await requireUser();
+  return refresh(await deleteCustomerOp(customerId, user));
 }
 
 /** Customer picker on the checkout screen. */

@@ -366,6 +366,7 @@ text invoice page.
 | Cost Prices & Profit Margins | Yes | Hidden |
 | Void Completed Sales | Yes (Reason required) | Forbidden |
 | Delete Sales (permanent) | Yes (type the receipt number to confirm) | Forbidden |
+| Delete customers (one with bills or payments is made inactive instead) | Yes | Forbidden |
 | Manual Stock Adjustments (`/inventory`) | Yes | Forbidden |
 | Product Catalog Management (`/products`) | Yes | Forbidden |
 | Financial Reports & CSV Export (`/reports`) | Yes | Forbidden (Redirected) |

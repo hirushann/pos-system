@@ -10,6 +10,7 @@ import {
   updateCustomerOp,
   recordCustomerPaymentOp,
   deleteCustomerPaymentOp,
+  deleteCustomerOp,
   getCustomerBalance,
   listCustomers,
   getCustomerDetail,
@@ -305,6 +306,23 @@ describe('customer payments, phone numbers and bounced cheques (pos_test)', () =
   let seed: TestSeedData;
   beforeEach(async () => {
     seed = await resetTestDatabase();
+  });
+
+  it('deleting a customer: an unused one is deleted, one with history is made inactive, cashiers cannot', async () => {
+    const unused = await garage(null);
+    expect((await deleteCustomerOp(unused, TEST_CASHIER)).success).toBe(false);
+    const gone = await deleteCustomerOp(unused, TEST_OWNER);
+    expect(gone).toMatchObject({ success: true, data: { actionTaken: 'deleted' } });
+    expect((await getCustomerDetail(unused))).toBeNull();
+
+    const used = (await createCustomerOp({ name: 'Nimal Wholesale', phone: '0715551234', priceLevel: 'wholesale', creditLimit: null }, TEST_OWNER)).data!.id;
+    await executeCompleteSale(creditSale(seed.product1Id, 1, used), TEST_CASHIER);
+    const kept = await deleteCustomerOp(used, TEST_OWNER);
+    expect(kept).toMatchObject({ success: true, data: { actionTaken: 'deactivated' } });
+    const detail = await getCustomerDetail(used);
+    expect(detail!.customer.isActive).toBe(false);
+    expect(await balance(used)).not.toBe('0.00'); // what they owe is kept
+    expect((await deleteCustomerOp(999999, TEST_OWNER)).success).toBe(false);
   });
 
   it('a cashier records cash payments only; cheque and transfer need a reference; the history shows who', async () => {

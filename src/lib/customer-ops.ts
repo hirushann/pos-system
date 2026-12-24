@@ -579,6 +579,52 @@ export async function getTotalReceivable(): Promise<string> {
   return new Decimal(row?.owed ?? 0).toFixed(2);
 }
 
+/**
+ * Owner only. A customer with no bills and no payments is deleted. One with any history is
+ * made inactive instead (hidden from the checkout picker, kept for its bills, balance and
+ * reports), the same rule as products.
+ */
+async function deleteCustomerOpUnlogged(
+  customerId: number,
+  actor: Actor,
+): Promise<OpResult<{ actionTaken: 'deleted' | 'deactivated' }>> {
+  if (actor.role !== 'owner') return { success: false, error: 'Only the owner can delete customers.' };
+  try {
+    return await db.transaction(async (tx) => {
+      const [row] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, customerId)).for('update');
+      if (!row) return { success: false, error: 'Customer not found.' };
+      const [{ bills }] = await tx.select({ bills: sql<number>`COUNT(*)` }).from(sales).where(eq(sales.customerId, customerId));
+      const [{ payments }] = await tx
+        .select({ payments: sql<number>`COUNT(*)` })
+        .from(customerPayments)
+        .where(eq(customerPayments.customerId, customerId));
+      if (Number(bills) > 0 || Number(payments) > 0) {
+        await tx.update(customers).set({ isActive: false }).where(eq(customers.id, customerId));
+        return { success: true, data: { actionTaken: 'deactivated' as const } };
+      }
+      await tx.delete(customers).where(eq(customers.id, customerId));
+      return { success: true, data: { actionTaken: 'deleted' as const } };
+    });
+  } catch (err) {
+    return { success: false, error: mapDatabaseError(err, 'Could not delete the customer.') };
+  }
+}
+
+export async function deleteCustomerOp(...args: Parameters<typeof deleteCustomerOpUnlogged>): ReturnType<typeof deleteCustomerOpUnlogged> {
+  const name = await customerLabel(args[0]);
+  const res = await deleteCustomerOpUnlogged(...args);
+  if (res.success && res.data) {
+    const deleted = res.data.actionTaken === 'deleted';
+    await logActivity(args[1], {
+      action: deleted ? 'customer.delete' : 'customer.deactivate',
+      area: 'customers',
+      entityId: args[0],
+      summary: deleted ? `Deleted customer ${name}` : `Made customer ${name} inactive (they have bills or payments, so they were kept)`,
+    });
+  }
+  return res;
+}
+
 // ---------------------------------------------------------------------------
 // Activity log: each change is recorded once it has been saved
 // ---------------------------------------------------------------------------
