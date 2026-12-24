@@ -862,11 +862,11 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
           'TEST-PAD-01,Standard Brake Pads,04465-TEST1,Brakes,,,,,3000,5500,,,,,', // price changed
           'TEST-PAD-02,Last Unit Brake Pad,04465-TEST2,Brakes,,,,,4000,7000,,,,,', // identical
           ',Broken,PN,Brakes,,,,,abc,100,,,,,', // bad price
-          'NOPE-999,Unknown SKU,PN-9,Brakes,,,,,1,2,,,,,', // SKU that does not exist
+          'NOPE-999,Old System Part,PN-9,Brakes,,,,,1,2,,,,,', // a SKU no product has: new product keeping it
         ),
       );
       expect(preview.fileErrors).toEqual([]);
-      expect(preview.counts).toEqual({ create: 1, update: 1, unchanged: 1, error: 2 });
+      expect(preview.counts).toEqual({ create: 2, update: 1, unchanged: 1, error: 1 });
       expect(preview.newCategories).toEqual(['Tyres']);
       expect(preview.newBrands).toEqual(['Michelin']);
       const byName = Object.fromEntries(preview.rows.map((r) => [r.name, r]));
@@ -875,7 +875,8 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
       expect(byName['Standard Brake Pads'].changes.join(' ')).toContain('selling price: 5000.00 -> 5500.00');
       expect(byName['Last Unit Brake Pad'].action).toBe('unchanged');
       expect(byName['Broken'].action).toBe('error');
-      expect(byName['Unknown SKU'].errors.join(' ')).toContain('No product has this SKU');
+      expect(byName['Old System Part'].action).toBe('create');
+      expect(byName['Old System Part'].sku).toBe('NOPE-999');
 
       // nothing was written
       expect(await count(products)).toBe(before);
@@ -920,6 +921,53 @@ describe('POS System Hardening & Core Transactions (pos_test)', () => {
 
       const alternates = await db.select().from(productPartNumbers).where(eq(productPartNumbers.productId, created.id));
       expect(alternates.map((a) => `${a.kind}:${a.partNumber}`).sort()).toEqual(['alternate:ALT-185', 'oem:TY-OEM-1']);
+    });
+
+    it("keeps a shop's own SKUs from its old system as SKU and barcode, so old labels still scan", async () => {
+      const result = await commitProductImport(
+        csv(
+          "RM0843,WIRE TERMINAL-THAILAND,-014,General,,,,,40.50,100,19,,,,",
+          'LCC*037,Lamp Holder,LCC*037,General,,,,,10,20,0,,no,,',
+          ',Fresh Part,FP-1,General,,,,,10,20,1,,,,',
+        ),
+        TEST_OWNER.id,
+      );
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.summary).toMatchObject({ created: 3 });
+
+      const kept = await productBySku('RM0843');
+      expect(kept).toMatchObject({ name: 'WIRE TERMINAL-THAILAND', stockQty: 19, costPrice: '40.50' });
+      const codes = await db.select().from(productBarcodes).where(eq(productBarcodes.productId, kept.id));
+      expect(codes).toEqual([expect.objectContaining({ code: 'RM0843', kind: 'internal' })]);
+
+      // Scanning the old label finds it
+      const scan = await executeLookupBarcode('RM0843');
+      expect(scan.success).toBe(true);
+      expect(scan.data!.product.id).toBe(kept.id);
+      expect((await productBySku('LCC*037')).isActive).toBe(false);
+      expect((await productByName('Fresh Part')).sku).toMatch(/^20\d{8}$/);
+
+      // Importing the same file again updates them instead of adding twice
+      const again = await previewProductImport(csv('RM0843,WIRE TERMINAL-THAILAND,-014,General,,,,,40.50,120,19,,,,'));
+      expect(again.rows[0].action).toBe('update');
+    });
+
+    it("refuses a kept SKU that is another product's barcode, or one that can't be printed", async () => {
+      await db.insert(productBarcodes).values({ productId: seed.product1Id, code: 'OLD-111', kind: 'manufacturer' });
+      const preview = await previewProductImport(
+        csv(
+          'OLD-111,Clash,PN-1,General,,,,,1,2,,,,,',
+          'RMÉ1,Accent,PN-2,General,,,,,1,2,,,,,',
+          'RM-9,Listed Twice,PN-3,General,,,,,1,2,,,,,',
+          ',Barcode Clash,PN-4,General,,,,,1,2,,,,,RM-9',
+        ),
+      );
+      const byName = Object.fromEntries(preview.rows.map((r) => [r.name, r]));
+      expect(byName['Clash'].errors.join(' ')).toContain('already a barcode of another product');
+      expect(byName['Accent'].errors.join(' ')).toContain('printed as a barcode');
+      expect(byName['Listed Twice'].action).toBe('create');
+      expect(byName['Barcode Clash'].errors.join(' ')).toContain('Barcode RM-9 is also used on row');
     });
 
     it('gives every imported new product its own unique SKU', async () => {

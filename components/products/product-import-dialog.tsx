@@ -135,7 +135,8 @@ export function ProductImportDialog({ open, onOpenChange, onImported }: ProductI
           </DialogTitle>
           <DialogDescription>
             A row with a SKU updates that product. A row with an empty SKU is added as a new product,
-            and its SKU is generated. Stock of existing products is never changed by an import.
+            and its SKU is generated. A SKU no product has yet (codes from an old system) adds a new
+            product that keeps it, so labels already printed with it still scan. Stock of existing products is never changed by an import.
           </DialogDescription>
         </DialogHeader>
 

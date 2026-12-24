@@ -11,8 +11,10 @@ import { normalizeUnit } from '@/src/lib/unit';
  *
  * (* = required.) Notes:
  *  - sku: LEAVE EMPTY to add a new product (a unique SKU, which is also its barcode, is
- *    generated for it). Fill it with an existing SKU to update that product. The column
- *    itself may be left out of the file when every row is a new product.
+ *    generated for it). Fill it with an existing SKU to update that product. A SKU no
+ *    product has yet adds a new product that keeps it as its SKU and barcode (codes from
+ *    the shop's old system, so labels already printed still scan). The column itself may
+ *    be left out of the file when every row is a new product.
  *  - alternate_part_numbers: items separated by ";". Prefix "oem:" for an OEM number,
  *    anything else (or "alt:") is an alternate number. Example: oem:04465-02220;FDB1617
  *  - manufacturer_barcodes: items separated by ";".
@@ -134,7 +136,7 @@ export interface ParsedAlternate {
 export interface ParsedProductRow {
   /** Line number in the file (the header is line 1). */
   rowNumber: number;
-  /** Empty = a new product (the SKU is generated); filled = update the product with this SKU. */
+  /** Empty = a new product (the SKU is generated); an existing SKU = update that product; a new SKU = a new product that keeps it. */
   sku: string;
   name: string;
   partNumber: string;
@@ -347,7 +349,11 @@ export function parseProductCsv(text: string): ParsedProductCsv {
     };
 
     // Required text
-    if (row.sku.length > 255) row.errors.push('SKU is longer than 255 characters.');
+    if (row.sku.length > 64) row.errors.push('SKU is longer than 64 characters.');
+    // It is printed as a Code 128 barcode, which only holds plain letters, digits and symbols
+    else if (row.sku && !/^[\x20-\x7e]+$/.test(row.sku)) {
+      row.errors.push('SKU can only use plain letters, digits, spaces and symbols (it is printed as a barcode).');
+    }
     if (!row.name) row.errors.push('Name is required.');
     else if (row.name.length > 255) row.errors.push('Name is longer than 255 characters.');
     if (!row.partNumber) row.errors.push('Part number is required.');

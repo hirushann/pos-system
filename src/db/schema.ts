@@ -197,7 +197,9 @@ export const productBarcodes = mysqlTable(
   },
   (t) => [
     check('product_barcodes_kind_check', sql`${t.kind} IN ('internal', 'manufacturer')`),
-    check('product_barcodes_code_check', sql`${t.kind} <> 'internal' OR ${t.code} REGEXP '^20[0-9]{8}$'`),
+    // Internal = the product's SKU: a generated '20' + 8 digits, or a code kept from the shop's
+    // old system. Either way plain printable characters, since it is printed as a Code 128 barcode.
+    check('product_barcodes_code_check', sql`${t.kind} <> 'internal' OR ${t.code} REGEXP '^[ -~]{1,64}$'`),
     index('product_barcodes_product_id_idx').on(t.productId),
     uniqueIndex('product_barcodes_product_id_internal_idx').on(t.internalProductId),
   ],
