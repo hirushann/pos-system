@@ -138,6 +138,8 @@ Every client runs their own copy of this system. Nothing in the code is specific
 
 To update a client later, `git pull`, `npm install`, `npm run db:migrate`, then rebuild and restart. Their data and settings are untouched.
 
+**Clearing test data before going live:** `npm run db:clear-shop-data` lists what would be deleted; `npm run db:clear-shop-data -- --yes` takes a backup (`npm run db:backup`) and then deletes all products (with their barcodes, part numbers, categories and brands), sales, returns, offline bills, customers and their payments, suppliers with their invoices, payments and returns, stock history, stock-takes and cash-ups. Bill numbers start again at 000001. Users, shop settings, tills and the vehicle makes / models list are kept. It cannot be undone except by restoring that backup.
+
 ---
 
 ## Available npm Scripts
@@ -154,6 +156,7 @@ To update a client later, `git pull`, `npm install`, `npm run db:migrate`, then 
 | `npm run db:studio` | `drizzle-kit studio` | Launches Drizzle Studio in browser for inspecting data. |
 | `npm run db:seed` | `tsx --env-file=.env.local src/db/seed.ts` | Seeds categories, vehicle models, parts, and stock. |
 | `npm run db:backup` | `bash scripts/backup.sh` | Takes an automated `mysqldump` backup (gzipped) in `backups/`, keeping the last 30. |
+| `npm run db:clear-shop-data` | `tsx src/scripts/clear-shop-data.ts` | Lists the shop's trading data; with `-- --yes` backs up and deletes it (keeps users, settings, tills). |
 | `npm run create-owner`| `tsx --env-file=.env.local src/scripts/create-owner.ts` | Creates initial store owner account. |
 
 ---
