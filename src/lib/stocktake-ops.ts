@@ -3,6 +3,7 @@ import { brands, categories, products, stockMovements, stockTakeItems, stockTake
 import { and, asc, count, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { mapDatabaseError } from '@/src/lib/db-errors';
+import { logActivity, rs } from '@/src/lib/activity-log';
 
 /*
  * Stock-take: staff count the shelves (any order, over several days if needed), then the owner
@@ -20,7 +21,7 @@ export type Result<T = unknown> = { success: true; data?: T } | { success: false
 const ownerOnly = (actor: Actor): { success: false; error: string } | null =>
   actor.role === 'owner' ? null : { success: false, error: 'Only the owner can do this.' };
 
-export async function startStockTakeOp(actor: Actor, note?: string | null): Promise<Result<{ id: number }>> {
+async function startStockTakeOpUnlogged(actor: Actor, note?: string | null): Promise<Result<{ id: number }>> {
   const denied = ownerOnly(actor);
   if (denied) return denied;
   const [open] = await db
@@ -75,7 +76,7 @@ export async function saveCountOp(
   return { success: true };
 }
 
-export async function cancelStockTakeOp(actor: Actor, takeId: number): Promise<Result> {
+async function cancelStockTakeOpUnlogged(actor: Actor, takeId: number): Promise<Result> {
   const denied = ownerOnly(actor);
   if (denied) return denied;
   const [res] = await db
@@ -86,7 +87,7 @@ export async function cancelStockTakeOp(actor: Actor, takeId: number): Promise<R
 }
 
 /** Applies the counts to stock. */
-export async function completeStockTakeOp(
+async function completeStockTakeOpUnlogged(
   actor: Actor,
   takeId: number,
 ): Promise<Result<{ adjusted: number; missingValue: string; extraValue: string }>> {
@@ -308,4 +309,34 @@ export async function getVarianceReport(takeId: number) {
     missingValue: missing.toFixed(2),
     extraValue: extra.toFixed(2),
   };
+}
+
+// Activity log: start, cancel and finish are recorded (each count is kept on the stock-take itself)
+export async function startStockTakeOp(...args: Parameters<typeof startStockTakeOpUnlogged>): ReturnType<typeof startStockTakeOpUnlogged> {
+  const res = await startStockTakeOpUnlogged(...args);
+  if (res.success && res.data) {
+    await logActivity(args[0], { action: 'stocktake.start', area: 'stock', entityId: res.data.id, summary: `Started stock-take #${res.data.id}${args[1] ? `: "${args[1]}"` : ''}` });
+  }
+  return res;
+}
+
+export async function cancelStockTakeOp(...args: Parameters<typeof cancelStockTakeOpUnlogged>): ReturnType<typeof cancelStockTakeOpUnlogged> {
+  const res = await cancelStockTakeOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[0], { action: 'stocktake.cancel', area: 'stock', entityId: args[1], summary: `Cancelled stock-take #${args[1]}` });
+  }
+  return res;
+}
+
+export async function completeStockTakeOp(...args: Parameters<typeof completeStockTakeOpUnlogged>): ReturnType<typeof completeStockTakeOpUnlogged> {
+  const res = await completeStockTakeOpUnlogged(...args);
+  if (res.success && res.data) {
+    await logActivity(args[0], {
+      action: 'stocktake.complete',
+      area: 'stock',
+      entityId: args[1],
+      summary: `Finished stock-take #${args[1]}: ${res.data.adjusted} part${res.data.adjusted === 1 ? '' : 's'} corrected, missing ${rs(res.data.missingValue)}, extra ${rs(res.data.extraValue)}`,
+    });
+  }
+  return res;
 }

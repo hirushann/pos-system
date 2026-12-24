@@ -81,3 +81,10 @@ export function assertOwner(user: User): void {
     throw new Error('Forbidden: Owner access required');
   }
 }
+
+/** Only the developer's hidden super admin login (the activity log). Others go to the dashboard. */
+export async function requireSuperAdmin(): Promise<AuthContext> {
+  const ctx = await requireUser();
+  if (!ctx.user.isSuperAdmin) redirect('/dashboard');
+  return ctx;
+}

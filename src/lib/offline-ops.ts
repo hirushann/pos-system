@@ -36,6 +36,7 @@ import { OFFLINE_RECEIPT_PATTERN } from '@/src/lib/offline/sale-math';
 import { getColomboDateString } from '@/src/lib/dates';
 import { defaultDueDate, dueDateProblem } from '@/src/lib/credit-due';
 import type { OfflineSnapshot, SnapshotProduct, SyncResult } from '@/src/lib/offline/types';
+import { logActivity, rs } from '@/src/lib/activity-log';
 
 type Actor = { id: string; name?: string | null; role?: string | null };
 
@@ -44,7 +45,7 @@ type Actor = { id: string; name?: string | null; role?: string | null };
 // ---------------------------------------------------------------------------
 
 /** Gives a browser its own till code (T1, T2, ...). Codes are never reused. */
-export async function registerTill(actor: Actor): Promise<{ id: number; code: string; name: string; lastOfflineSeq: number }> {
+async function registerTillUnlogged(actor: Actor): Promise<{ id: number; code: string; name: string; lastOfflineSeq: number }> {
   return db.transaction(async (tx) => {
     const [{ id }] = await tx
       .insert(tills)
@@ -73,7 +74,7 @@ export async function listTills() {
 
 const tillNameSchema = z.string().trim().min(1, 'Enter a name').max(100, 'Name cannot exceed 100 characters');
 
-export async function renameTill(tillId: number, rawName: unknown, actor: Actor): Promise<{ success: boolean; error?: string }> {
+async function renameTillUnlogged(tillId: number, rawName: unknown, actor: Actor): Promise<{ success: boolean; error?: string }> {
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can rename tills.' };
   const parsed = tillNameSchema.safeParse(rawName);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? 'Invalid name' };
@@ -279,7 +280,7 @@ function checkArithmetic(s: z.infer<typeof offlineSaleSchema>): string | null {
  * a number already used) is kept for the owner on "Offline sales to check" and the till is told
  * it may drop it (`kept`), so it can't sit on the PC forever or hold up the bills behind it.
  */
-export async function syncOfflineSale(raw: unknown, syncedBy: Actor): Promise<SyncResult> {
+async function syncOfflineSaleUnlogged(raw: unknown, syncedBy: Actor): Promise<SyncResult> {
   const result = await recordOfflineSale(raw, syncedBy);
   if (result.ok || !result.permanent) return result;
   try {
@@ -626,7 +627,7 @@ export async function listRejectedBills(opts: { includeResolved?: boolean } = {}
   });
 }
 
-export async function resolveRejectedBill(id: number, actor: Actor): Promise<{ success: boolean; error?: string }> {
+async function resolveRejectedBillUnlogged(id: number, actor: Actor): Promise<{ success: boolean; error?: string }> {
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can mark these as dealt with.' };
   const [res] = await db
     .update(offlineRejectedBills)
@@ -707,7 +708,7 @@ export async function listOfflineFlags(opts: { includeResolved?: boolean } = {})
   return rows.map((r) => ({ ...r, kind: r.kind as OfflineFlagKind }));
 }
 
-export async function resolveOfflineFlag(flagId: number, actor: Actor): Promise<{ success: boolean; error?: string }> {
+async function resolveOfflineFlagUnlogged(flagId: number, actor: Actor): Promise<{ success: boolean; error?: string }> {
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can mark these as checked.' };
   const [res] = await db
     .update(offlineSaleFlags)
@@ -715,4 +716,79 @@ export async function resolveOfflineFlag(flagId: number, actor: Actor): Promise<
     .where(and(eq(offlineSaleFlags.id, flagId), isNull(offlineSaleFlags.resolvedAt)));
   if (!res.affectedRows) return { success: false, error: 'Already checked, or not found.' };
   return { success: true };
+}
+
+// ---------------------------------------------------------------------------
+// Activity log: each change is recorded once it has been saved
+// ---------------------------------------------------------------------------
+
+export async function registerTill(...args: Parameters<typeof registerTillUnlogged>): ReturnType<typeof registerTillUnlogged> {
+  const till = await registerTillUnlogged(...args);
+  await logActivity(args[0], { action: 'offline.till_register', area: 'offline', entityId: till.code, summary: `Set up a new till ${till.code} on this PC` });
+  return till;
+}
+
+export async function renameTill(...args: Parameters<typeof renameTillUnlogged>): ReturnType<typeof renameTillUnlogged> {
+  const [before] = await db.select({ name: tills.name, code: tills.code }).from(tills).where(eq(tills.id, args[0]));
+  const res = await renameTillUnlogged(...args);
+  if (res.success) {
+    const [after] = await db.select({ name: tills.name }).from(tills).where(eq(tills.id, args[0]));
+    await logActivity(args[2], {
+      action: 'offline.till_rename',
+      area: 'offline',
+      entityId: before?.code ?? args[0],
+      summary: `Renamed till ${before?.code ?? `#${args[0]}`}`,
+      changes: [{ field: 'Name', from: before?.name ?? '', to: after?.name ?? '' }],
+    });
+  }
+  return res;
+}
+
+export async function syncOfflineSale(...args: Parameters<typeof syncOfflineSaleUnlogged>): ReturnType<typeof syncOfflineSaleUnlogged> {
+  const res = await syncOfflineSaleUnlogged(...args);
+  const billNo = String((args[0] as { receiptNumber?: unknown } | null)?.receiptNumber ?? '').slice(0, 32);
+  if (res.ok && !res.duplicate && res.saleId) {
+    const [sale] = await db.select({ total: sales.total, method: sales.paymentMethod }).from(sales).where(eq(sales.id, res.saleId));
+    await logActivity(args[1], {
+      action: 'offline.sale_sync',
+      area: 'offline',
+      entityId: res.receiptNumber ?? billNo,
+      summary: `Offline bill ${res.receiptNumber ?? billNo} sent from the till: ${rs(sale?.total)} by ${sale?.method ?? '?'}`,
+    });
+  } else if (!res.ok && res.kept) {
+    await logActivity(args[1], {
+      action: 'offline.sale_rejected',
+      area: 'offline',
+      entityId: billNo || null,
+      summary: `Offline bill ${billNo || '(no number)'} could not be recorded (${res.error ?? 'unknown'}); kept for the owner`,
+    });
+  }
+  return res;
+}
+
+export async function resolveRejectedBill(...args: Parameters<typeof resolveRejectedBillUnlogged>): ReturnType<typeof resolveRejectedBillUnlogged> {
+  const [bill] = await db.select({ no: offlineRejectedBills.receiptNumber }).from(offlineRejectedBills).where(eq(offlineRejectedBills.id, args[0]));
+  const res = await resolveRejectedBillUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], { action: 'offline.rejected_resolve', area: 'offline', entityId: bill?.no ?? args[0], summary: `Marked refused offline bill ${bill?.no ?? `#${args[0]}`} as dealt with` });
+  }
+  return res;
+}
+
+export async function resolveOfflineFlag(...args: Parameters<typeof resolveOfflineFlagUnlogged>): ReturnType<typeof resolveOfflineFlagUnlogged> {
+  const [flag] = await db
+    .select({ kind: offlineSaleFlags.kind, no: sales.receiptNumber })
+    .from(offlineSaleFlags)
+    .leftJoin(sales, eq(sales.id, offlineSaleFlags.saleId))
+    .where(eq(offlineSaleFlags.id, args[0]));
+  const res = await resolveOfflineFlagUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], {
+      action: 'offline.flag_resolve',
+      area: 'offline',
+      entityId: flag?.no ?? args[0],
+      summary: `Marked "${(flag?.kind ?? 'check').replace(/_/g, ' ')}" on offline bill ${flag?.no ?? ''} as checked`.replace('  ', ' '),
+    });
+  }
+  return res;
 }

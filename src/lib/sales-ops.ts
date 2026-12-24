@@ -33,6 +33,7 @@ import { z } from 'zod';
 
 import { getDbErrorKind, mapDatabaseError } from '@/src/lib/db-errors';
 import { setSaleChequeStatusOp } from '@/src/lib/sale-cheque';
+import { logActivity, rs } from '@/src/lib/activity-log';
 
 // ============================================================================
 // Schemas
@@ -175,7 +176,7 @@ export async function completeSale(
   return executeCompleteSale(rawInput, user);
 }
 
-export async function executeCompleteSale(
+async function executeCompleteSaleUnlogged(
   rawInput: CompleteSaleInput,
   user: { id: string; role?: string | null },
 ): Promise<ServerActionResult<CompleteSaleResultData>> {
@@ -699,7 +700,7 @@ export async function voidSale(
   return executeVoidSale(rawInput, currentUser);
 }
 
-export async function executeVoidSale(
+async function executeVoidSaleUnlogged(
   rawInput: VoidSaleInput,
   currentUser: { id: string; role?: string | null },
 ): Promise<ServerActionResult<{ saleId: number; receiptNumber: string }>> {
@@ -875,7 +876,7 @@ export async function deleteSale(
  * so a live sale can never vanish from the books in one step. Stock is not touched here.
  * Receipt numbers are not reused, so the invoice sequence keeps a gap.
  */
-export async function executeDeleteSale(
+async function executeDeleteSaleUnlogged(
   rawInput: DeleteSaleInput,
   currentUser: { id: string; role?: string | null },
 ): Promise<ServerActionResult<DeleteSaleResultData>> {
@@ -1108,6 +1109,63 @@ export async function setSaleChequeStatus(
     } catch {
       // Ignored outside Next.js request scope
     }
+  }
+  return res;
+}
+
+// ---------------------------------------------------------------------------
+// Activity log: each change is recorded once it has been saved
+// ---------------------------------------------------------------------------
+
+const METHOD_LABEL: Record<string, string> = { cash: 'cash', card: 'card', cheque: 'cheque', credit: 'credit' };
+
+export async function executeCompleteSale(
+  ...args: Parameters<typeof executeCompleteSaleUnlogged>
+): ReturnType<typeof executeCompleteSaleUnlogged> {
+  const res = await executeCompleteSaleUnlogged(...args);
+  if (res.success && res.data && !res.data.alreadyRecorded) {
+    const d = res.data;
+    await logActivity(args[1], {
+      action: 'sale.complete',
+      area: 'sales',
+      entityId: d.receiptNumber,
+      summary:
+        `Bill ${d.receiptNumber}: ${rs(d.total)} by ${METHOD_LABEL[d.paymentMethod] ?? d.paymentMethod}` +
+        (d.customerName ? ` to ${d.customerName}` : '') +
+        (d.dueDate ? `, pay by ${d.dueDate}` : '') +
+        (Number(d.discount) > 0 ? `, discount ${rs(d.discount)}` : ''),
+    });
+  }
+  return res;
+}
+
+export async function executeVoidSale(
+  ...args: Parameters<typeof executeVoidSaleUnlogged>
+): ReturnType<typeof executeVoidSaleUnlogged> {
+  const res = await executeVoidSaleUnlogged(...args);
+  if (res.success && res.data) {
+    const reason = String((args[0] as { reason?: unknown })?.reason ?? '').trim();
+    await logActivity(args[1], {
+      action: 'sale.void',
+      area: 'sales',
+      entityId: res.data.receiptNumber,
+      summary: `Voided bill ${res.data.receiptNumber}${reason ? `: "${reason}"` : ''}`,
+    });
+  }
+  return res;
+}
+
+export async function executeDeleteSale(
+  ...args: Parameters<typeof executeDeleteSaleUnlogged>
+): ReturnType<typeof executeDeleteSaleUnlogged> {
+  const res = await executeDeleteSaleUnlogged(...args);
+  if (res.success && res.data) {
+    await logActivity(args[1], {
+      action: 'sale.delete',
+      area: 'sales',
+      entityId: res.data.receiptNumber,
+      summary: `Deleted voided bill ${res.data.receiptNumber}`,
+    });
   }
   return res;
 }

@@ -9,6 +9,7 @@ import { requireUser } from '@/src/lib/auth-guards';
 import type { ServerActionResult } from '@/src/lib/sales-ops';
 import { getColomboDateString } from '@/src/lib/dates';
 import { allowedRefundMethods } from '@/src/lib/refund-rules';
+import { logActivity, rs, saleLabel } from '@/src/lib/activity-log';
 
 /*
  * Customer returns. A return gives back some (or all) of a sale's items and refunds the
@@ -55,7 +56,7 @@ export async function createReturn(rawInput: CreateReturnInput): Promise<ServerA
   return executeCreateReturn(rawInput, currentUser);
 }
 
-export async function executeCreateReturn(
+async function executeCreateReturnUnlogged(
   rawInput: CreateReturnInput,
   currentUser: { id: string; role?: string | null },
 ): Promise<ServerActionResult<CreateReturnResult>> {
@@ -296,4 +297,23 @@ export async function getSaleReturns(saleId: number): Promise<SaleReturnRecord[]
         restocked: i.restocked,
       })),
   }));
+}
+
+// Activity log: recorded once the return is saved
+export async function executeCreateReturn(
+  ...args: Parameters<typeof executeCreateReturnUnlogged>
+): ReturnType<typeof executeCreateReturnUnlogged> {
+  const res = await executeCreateReturnUnlogged(...args);
+  if (res.success && res.data) {
+    const input = args[0] as { saleId: number; refundMethod: string; reason?: string; items: Array<{ quantity: number; restock: boolean }> };
+    const qty = input.items.reduce((n, i) => n + i.quantity, 0);
+    const bill = await saleLabel(input.saleId);
+    await logActivity(args[1], {
+      action: 'return.create',
+      area: 'returns',
+      entityId: bill,
+      summary: `Return on ${bill}: ${qty} item${qty === 1 ? '' : 's'}, refund ${rs(res.data.refundAmount)} by ${input.refundMethod}${input.reason ? `: "${input.reason.trim()}"` : ''}`,
+    });
+  }
+  return res;
 }

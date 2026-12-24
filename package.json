@@ -19,6 +19,7 @@
     "db:clear-shop-data": "tsx --env-file=.env.local src/scripts/clear-shop-data.ts",
     "print-agent": "node scripts/print-agent.mjs",
     "create-owner": "tsx --env-file=.env.local src/scripts/create-owner.ts",
+    "create-superadmin": "tsx --env-file=.env.local src/scripts/create-owner.ts --super-admin",
     "test": "vitest run"
   },
   "dependencies": {

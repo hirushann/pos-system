@@ -12,6 +12,7 @@ import { labelSizeSchema, type LabelSize } from '@/src/lib/label-size';
 import { db } from '@/src/db';
 import { settings } from '@/src/db/schema';
 import { requireOwner } from '@/src/lib/auth-guards';
+import { diffFields, logActivity } from '@/src/lib/activity-log';
 import { mapDatabaseError } from '@/src/lib/db-errors';
 import { eq, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
@@ -136,7 +137,7 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
   fieldErrors?: Record<string, string>;
   message?: string;
 }> {
-  await requireOwner();
+  const { user: me } = await requireOwner();
 
   const parsed = updateSettingsSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -162,6 +163,7 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
     }),
   };
 
+  const before = await readSettingsRow();
   try {
     await db
       .insert(settings)
@@ -188,6 +190,21 @@ export async function updateSettings(rawInput: UpdateSettingsInput): Promise<{
       });
 
     const updated = (await readSettingsRow()) ?? undefined;
+    const changes = diffFields(before ?? {}, updated ?? {}, {
+      shopName: 'Shop name',
+      address: 'Address',
+      phone: 'Phone',
+      receiptFooter: 'Bill footer',
+      cashierMaxDiscountPct: 'Cashier max discount %',
+      garageDiscountPct: 'Garage discount %',
+      wholesaleDiscountPct: 'Wholesale discount %',
+    });
+    if (JSON.stringify(before?.invoiceTemplate ?? null) !== JSON.stringify(updated?.invoiceTemplate ?? null)) {
+      changes.push({ field: 'Bill layout', from: 'previous layout', to: 'changed' });
+    }
+    if (changes.length > 0) {
+      await logActivity(me, { action: 'settings.update', area: 'settings', summary: 'Changed shop settings', changes });
+    }
 
     revalidatePath('/', 'layout'); // shop name is in every page's sidebar, header and title
 
@@ -214,7 +231,7 @@ function revalidateLogo() {
 }
 
 export async function uploadLogo(formData: FormData): Promise<SimpleResult> {
-  await requireOwner();
+  const { user: me } = await requireOwner();
 
   const file = formData.get('logo');
   if (!(file instanceof File) || file.size === 0) {
@@ -234,6 +251,7 @@ export async function uploadLogo(formData: FormData): Promise<SimpleResult> {
   try {
     await getSettingsData(); // makes sure the settings row exists
     await db.update(settings).set({ logo: bytes, logoType: type }).where(eq(settings.id, 1));
+    await logActivity(me, { action: 'settings.logo_upload', area: 'settings', summary: 'Uploaded a new shop logo' });
     revalidateLogo();
     return { success: true, message: 'Company logo updated.' };
   } catch (err: unknown) {
@@ -242,10 +260,11 @@ export async function uploadLogo(formData: FormData): Promise<SimpleResult> {
 }
 
 export async function removeLogo(): Promise<SimpleResult> {
-  await requireOwner();
+  const { user: me } = await requireOwner();
 
   try {
     await db.update(settings).set({ logo: null, logoType: null }).where(eq(settings.id, 1));
+    await logActivity(me, { action: 'settings.logo_remove', area: 'settings', summary: 'Removed the shop logo' });
     revalidateLogo();
     return { success: true, message: 'Logo removed. The default logo is shown again.' };
   } catch (err: unknown) {
@@ -255,7 +274,7 @@ export async function removeLogo(): Promise<SimpleResult> {
 
 /** Saves the roll barcode-label size used by the Labels page. */
 export async function saveLabelSize(input: LabelSize): Promise<SimpleResult> {
-  await requireOwner();
+  const { user: me } = await requireOwner();
 
   const parsed = labelSizeSchema.safeParse(input);
   if (!parsed.success) {
@@ -264,7 +283,20 @@ export async function saveLabelSize(input: LabelSize): Promise<SimpleResult> {
 
   try {
     await getSettingsData(); // makes sure the settings row exists
+    const [prev] = await db.select({ labelSize: settings.labelSize }).from(settings).where(eq(settings.id, 1));
     await db.update(settings).set({ labelSize: parsed.data }).where(eq(settings.id, 1));
+    const size = (v: unknown) => {
+      const l = v as { widthMm?: number; heightMm?: number } | null;
+      return l?.widthMm ? `${l.widthMm} × ${l.heightMm} mm` : '(default)';
+    };
+    if (size(prev?.labelSize) !== size(parsed.data)) {
+      await logActivity(me, {
+        action: 'settings.label_size',
+        area: 'settings',
+        summary: 'Changed the barcode label size',
+        changes: [{ field: 'Label size', from: size(prev?.labelSize), to: size(parsed.data) }],
+      });
+    }
     revalidatePath('/labels');
     return { success: true, message: 'Label size saved.' };
   } catch (err: unknown) {

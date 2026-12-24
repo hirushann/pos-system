@@ -30,6 +30,7 @@ import {
   getOrCreateInternalBarcode,
   isSkuOrCodeCollision,
 } from '@/src/lib/internal-barcode';
+import { diffFields, logActivity, productLabel, rs } from '@/src/lib/activity-log';
 
 const nameInputSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100, 'Name cannot exceed 100 characters'),
@@ -150,7 +151,7 @@ export async function createProduct(
   return executeCreateProduct(rawInput, user);
 }
 
-export async function executeCreateProduct(
+async function executeCreateProductUnlogged(
   rawInput: CreateProductInput,
   user: { id: string },
 ): Promise<ServerActionResult<{ id: number }>> {
@@ -276,7 +277,7 @@ export async function executeCreateProduct(
   }
 }
 
-export async function updateProduct(
+async function updateProductUnlogged(
   id: number,
   rawInput: UpdateProductInput,
 ): Promise<ServerActionResult<{ id: number }>> {
@@ -378,7 +379,7 @@ export async function updateProduct(
   }
 }
 
-export async function deleteOrDeactivateProduct(
+async function deleteOrDeactivateProductUnlogged(
   rawProductId: number,
 ): Promise<ServerActionResult<{ actionTaken: 'deactivated' | 'deleted' }>> {
   const { user } = await requireUser();
@@ -485,7 +486,7 @@ export async function deleteOrDeactivateProduct(
 // Metadata Management Server Actions (Owner Only)
 // ---------------------------------------------------------------------------
 
-export async function createCategory(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
+async function createCategoryUnlogged(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
   const { user } = await requireUser();
   assertOwner(user);
 
@@ -510,7 +511,7 @@ export async function createCategory(name: string): Promise<ServerActionResult<{
   }
 }
 
-export async function createBrand(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
+async function createBrandUnlogged(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
   const { user } = await requireUser();
   assertOwner(user);
 
@@ -535,7 +536,7 @@ export async function createBrand(name: string): Promise<ServerActionResult<{ id
   }
 }
 
-export async function createVehicleMake(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
+async function createVehicleMakeUnlogged(name: string): Promise<ServerActionResult<{ id: number; name: string }>> {
   const { user } = await requireUser();
   assertOwner(user);
 
@@ -560,7 +561,7 @@ export async function createVehicleMake(name: string): Promise<ServerActionResul
   }
 }
 
-export async function createVehicleModel(
+async function createVehicleModelUnlogged(
   makeId: number,
   name: string,
 ): Promise<ServerActionResult<{ id: number; name: string }>> {
@@ -604,7 +605,7 @@ const removeBarcodeSchema = z.object({
   barcodeId: z.number().int().positive('Valid barcode ID is required'),
 });
 
-export async function addManufacturerBarcode(
+async function addManufacturerBarcodeUnlogged(
   rawInput: z.infer<typeof addManufacturerBarcodeSchema>,
 ): Promise<ServerActionResult<{ id: number; code: string }>> {
   const { user } = await requireUser();
@@ -679,7 +680,7 @@ export async function executeAddManufacturerBarcode(
   }
 }
 
-export async function removeManufacturerBarcode(
+async function removeManufacturerBarcodeUnlogged(
   rawInput: z.infer<typeof removeBarcodeSchema>,
 ): Promise<ServerActionResult> {
   const { user } = await requireUser();
@@ -797,3 +798,164 @@ export async function getInternalBarcode(productId: number): Promise<string> {
   return getOrCreateInternalBarcode(productId);
 }
 
+// ---------------------------------------------------------------------------
+// Activity log: each change is recorded once it has been saved
+// ---------------------------------------------------------------------------
+
+const PRODUCT_FIELDS = {
+  sku: 'SKU',
+  name: 'Name',
+  partNumber: 'Part number',
+  otherPartNumbers: 'Other part numbers',
+  category: 'Category',
+  brand: 'Brand',
+  supplier: 'Preferred supplier',
+  description: 'Description',
+  unit: 'Unit',
+  binLocation: 'Bin',
+  costPrice: 'Cost price',
+  price: 'Retail price',
+  garagePrice: 'Garage price',
+  wholesalePrice: 'Wholesale price',
+  stockQty: 'Stock',
+  reorderLevel: 'Reorder level',
+  isGenuine: 'Genuine',
+  isActive: 'Active',
+} as const;
+
+/** The product as a person reads it: names instead of ids, part numbers as one list. */
+async function productView(id: number): Promise<Record<string, unknown> | null> {
+  const [p] = await db.select().from(products).where(eq(products.id, id));
+  if (!p) return null;
+  const [cat] = p.categoryId ? await db.select({ n: categories.name }).from(categories).where(eq(categories.id, p.categoryId)) : [];
+  const [brand] = p.brandId ? await db.select({ n: brands.name }).from(brands).where(eq(brands.id, p.brandId)) : [];
+  const [sup] = p.preferredSupplierId ? await db.select({ n: suppliers.name }).from(suppliers).where(eq(suppliers.id, p.preferredSupplierId)) : [];
+  const others = await db.select({ pn: productPartNumbers.partNumber }).from(productPartNumbers).where(eq(productPartNumbers.productId, id));
+  return {
+    ...p,
+    category: cat?.n ?? null,
+    brand: brand?.n ?? null,
+    supplier: sup?.n ?? null,
+    otherPartNumbers: others.map((o) => o.pn).sort().join(', '),
+  };
+}
+
+/** The signed-in owner who just made the change (the op itself checked them). Never throws. */
+async function sessionActor() {
+  try {
+    return (await requireUser()).user;
+  } catch {
+    return null;
+  }
+}
+
+export async function executeCreateProduct(...args: Parameters<typeof executeCreateProductUnlogged>): ReturnType<typeof executeCreateProductUnlogged> {
+  const res = await executeCreateProductUnlogged(...args);
+  if (res.success && res.data) {
+    const p = await productView(res.data.id);
+    await logActivity(args[1], {
+      action: 'product.create',
+      area: 'products',
+      entityId: res.data.id,
+      summary: `Added product ${p ? `${p.partNumber} ${p.name} (SKU ${p.sku}), retail ${rs(p.price)}, stock ${p.stockQty}` : `#${res.data.id}`}`,
+    });
+  }
+  return res;
+}
+
+export async function updateProduct(...args: Parameters<typeof updateProductUnlogged>): ReturnType<typeof updateProductUnlogged> {
+  const before = await productView(args[0]);
+  const res = await updateProductUnlogged(...args);
+  if (res.success) {
+    const after = await productView(args[0]);
+    const changes = diffFields(before ?? {}, after ?? {}, PRODUCT_FIELDS);
+    if (changes.length > 0) {
+      await logActivity(await sessionActor(), {
+        action: 'product.update',
+        area: 'products',
+        entityId: args[0],
+        summary: `Edited product ${after?.partNumber ?? ''} ${after?.name ?? `#${args[0]}`}`.trim(),
+        changes,
+      });
+    }
+  }
+  return res;
+}
+
+export async function deleteOrDeactivateProduct(
+  ...args: Parameters<typeof deleteOrDeactivateProductUnlogged>
+): ReturnType<typeof deleteOrDeactivateProductUnlogged> {
+  const label = await productLabel(args[0]);
+  const res = await deleteOrDeactivateProductUnlogged(...args);
+  if (res.success && res.data) {
+    const deleted = res.data.actionTaken === 'deleted';
+    await logActivity(await sessionActor(), {
+      action: deleted ? 'product.delete' : 'product.deactivate',
+      area: 'products',
+      entityId: args[0],
+      summary: `${deleted ? 'Deleted' : 'Deactivated'} product ${label}`,
+    });
+  }
+  return res;
+}
+
+async function logCreated(kind: string, label: string, res: { success: boolean; data?: { id: number; name: string } }) {
+  if (res.success && res.data) {
+    await logActivity(await sessionActor(), { action: `product.${kind}_create`, area: 'products', entityId: res.data.id, summary: `Added ${label} ${res.data.name}` });
+  }
+}
+
+export async function createCategory(...args: Parameters<typeof createCategoryUnlogged>): ReturnType<typeof createCategoryUnlogged> {
+  const res = await createCategoryUnlogged(...args);
+  await logCreated('category', 'category', res);
+  return res;
+}
+
+export async function createBrand(...args: Parameters<typeof createBrandUnlogged>): ReturnType<typeof createBrandUnlogged> {
+  const res = await createBrandUnlogged(...args);
+  await logCreated('brand', 'brand', res);
+  return res;
+}
+
+export async function createVehicleMake(...args: Parameters<typeof createVehicleMakeUnlogged>): ReturnType<typeof createVehicleMakeUnlogged> {
+  const res = await createVehicleMakeUnlogged(...args);
+  await logCreated('vehicle_make', 'vehicle make', res);
+  return res;
+}
+
+export async function createVehicleModel(...args: Parameters<typeof createVehicleModelUnlogged>): ReturnType<typeof createVehicleModelUnlogged> {
+  const res = await createVehicleModelUnlogged(...args);
+  await logCreated('vehicle_model', 'vehicle model', res);
+  return res;
+}
+
+export async function addManufacturerBarcode(...args: Parameters<typeof addManufacturerBarcodeUnlogged>): ReturnType<typeof addManufacturerBarcodeUnlogged> {
+  const res = await addManufacturerBarcodeUnlogged(...args);
+  if (res.success && res.data) {
+    const productId = (args[0] as { productId: number }).productId;
+    await logActivity(await sessionActor(), {
+      action: 'product.barcode_add',
+      area: 'products',
+      entityId: productId,
+      summary: `Added barcode ${res.data.code} to ${await productLabel(productId)}`,
+    });
+  }
+  return res;
+}
+
+export async function removeManufacturerBarcode(
+  ...args: Parameters<typeof removeManufacturerBarcodeUnlogged>
+): ReturnType<typeof removeManufacturerBarcodeUnlogged> {
+  const barcodeId = (args[0] as { barcodeId: number }).barcodeId;
+  const [bc] = await db.select().from(productBarcodes).where(eq(productBarcodes.id, barcodeId));
+  const res = await removeManufacturerBarcodeUnlogged(...args);
+  if (res.success && bc) {
+    await logActivity(await sessionActor(), {
+      action: 'product.barcode_remove',
+      area: 'products',
+      entityId: bc.productId,
+      summary: `Removed barcode ${bc.code} from ${await productLabel(bc.productId)}`,
+    });
+  }
+  return res;
+}

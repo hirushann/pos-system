@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { getSessionContext } from '@/src/lib/auth-guards';
 import { commitProductImport, previewProductImport } from '@/src/data/product-import';
 import { mapDatabaseError } from '@/src/lib/db-errors';
+import { logActivity } from '@/src/lib/activity-log';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 
@@ -46,6 +47,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(outcome, { status: 422 });
     }
 
+    const sum = outcome.summary;
+    await logActivity(ctx.user, {
+      action: 'product.import',
+      area: 'products',
+      entityId: null,
+      summary:
+        `Imported products from ${file.name.slice(0, 120)}: ${sum.created} added, ${sum.updated} updated, ${sum.unchanged} unchanged` +
+        (sum.skipped ? `, ${sum.skipped} skipped` : '') +
+        (sum.categoriesCreated ? `, ${sum.categoriesCreated} new categories` : '') +
+        (sum.brandsCreated ? `, ${sum.brandsCreated} new brands` : ''),
+    });
     for (const path of ['/products', '/inventory', '/checkout', '/labels']) revalidatePath(path);
     return NextResponse.json(outcome);
   } catch (err) {

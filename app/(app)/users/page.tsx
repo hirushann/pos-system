@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { desc } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { db } from '@/src/db';
 import { user } from '@/src/db/auth-schema';
 import { requireOwner } from '@/src/lib/auth-guards';
@@ -26,6 +26,8 @@ export default async function UsersPage() {
       createdAt: user.createdAt,
     })
     .from(user)
+    // The developer's super admin login is not the shop's staff
+    .where(eq(user.isSuperAdmin, false))
     .orderBy(desc(user.createdAt));
 
   const staffUsers: StaffUser[] = userRecords.map((u) => ({
@@ -47,7 +49,7 @@ export default async function UsersPage() {
         </p>
       </div>
 
-      <UsersTable users={staffUsers} currentUserId={currentOwner.id} />
+      <UsersTable users={staffUsers} currentUserId={currentOwner.id} canAddOwner={!!currentOwner.isSuperAdmin} />
     </div>
   );
 }

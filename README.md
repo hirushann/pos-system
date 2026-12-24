@@ -158,6 +158,7 @@ To update a client later, `git pull`, `npm install`, `npm run db:migrate`, then 
 | `npm run db:backup` | `bash scripts/backup.sh` | Takes an automated `mysqldump` backup (gzipped) in `backups/`, keeping the last 30. |
 | `npm run db:clear-shop-data` | `tsx src/scripts/clear-shop-data.ts` | Lists the shop's trading data; with `-- --yes` backs up and deletes it (keeps users, settings, tills). |
 | `npm run create-owner`| `tsx --env-file=.env.local src/scripts/create-owner.ts` | Creates initial store owner account. |
+| `npm run create-superadmin` | `tsx src/scripts/create-owner.ts --super-admin` | Creates (or resets) the developer's hidden super admin login, which can read the activity log. |
 
 ---
 
@@ -370,3 +371,18 @@ text invoice page.
 | Financial Reports & CSV Export (`/reports`) | Yes | Forbidden (Redirected) |
 | Store Settings (`/settings`) | Yes | Forbidden |
 | Staff Account Provisioning (`/users`) | Yes | Forbidden |
+| Activity log (`/activity`) | Super admin only | Forbidden |
+
+### Activity log (super admin)
+
+Every change is written to an activity log, newest first: who did it, when, from which IP address, and what happened. That covers sales, voids, deleted bills, returns, cheque status, cash-ups, stock adjustments and stock-takes, products (edits show each field before → after, e.g. a price), CSV imports, customers and their payments, suppliers, invoices, payments and returns, offline bills sent from a till, settings and staff changes, plus sign-ins, sign-outs and failed sign-ins. Searching, viewing pages and printing are not logged.
+
+Only a **super admin** can read it, at **Activity log** in the sidebar. This is the developer's own login, not the shop owner's:
+
+```bash
+npm run create-superadmin -- --email you@example.com --name "Your Name"
+```
+
+It prints a password once (change it at first sign-in). A super admin can do everything an owner can, can also add owners on the Staff page (**Add Owner**; the shop owner only sees **Add Cashier**), is left out of the Staff page, and the shop owner cannot deactivate it or reset its password. Run the same command again to reset a forgotten super admin password.
+
+Each change adds one small row (about a millisecond on a save; pages that only read are not affected). Entries older than a year are deleted automatically. `npm run db:clear-shop-data` leaves the log alone.

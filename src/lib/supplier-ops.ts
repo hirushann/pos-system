@@ -16,6 +16,7 @@ import Decimal from 'decimal.js';
 import { z } from 'zod';
 import { getDbErrorKind, mapDatabaseError } from '@/src/lib/db-errors';
 import { paymentCounts, rawCredit, sumCountedPayments } from '@/src/lib/supplier-payables';
+import { diffFields, logActivity, rs, supplierLabel } from '@/src/lib/activity-log';
 
 /*
  * Supplier money logic: suppliers, their invoices, payments and price lists.
@@ -227,7 +228,7 @@ async function lockProducts(tx: Tx, ids: number[]) {
 // ---------------------------------------------------------------------------
 // Suppliers
 // ---------------------------------------------------------------------------
-export async function createSupplierOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
+async function createSupplierOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = supplierSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -242,7 +243,7 @@ export async function createSupplierOp(raw: unknown, actor: Actor): Promise<OpRe
   }
 }
 
-export async function updateSupplierOp(id: number, raw: unknown, actor: Actor): Promise<OpResult> {
+async function updateSupplierOpUnlogged(id: number, raw: unknown, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   const parsed = supplierSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -258,7 +259,7 @@ export async function updateSupplierOp(id: number, raw: unknown, actor: Actor): 
 }
 
 /** Only a supplier with no invoices can be deleted (otherwise mark it inactive). */
-export async function deleteSupplierOp(id: number, actor: Actor): Promise<OpResult> {
+async function deleteSupplierOpUnlogged(id: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.transaction(async (tx) => {
@@ -292,7 +293,7 @@ const DUPLICATE_INVOICE = {
  * Adds an invoice. When it lists products, the same transaction adds them to stock
  * ('received' movements) and sets each product's cost price to what was just paid.
  */
-export async function createInvoiceOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
+async function createInvoiceOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = invoiceSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -348,7 +349,7 @@ export async function createInvoiceOp(raw: unknown, actor: Actor): Promise<OpRes
 }
 
 /** Edits the invoice header only (number, dates, amount, notes). Products received are not edited. */
-export async function updateInvoiceOp(id: number, raw: unknown, actor: Actor): Promise<OpResult> {
+async function updateInvoiceOpUnlogged(id: number, raw: unknown, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   const parsed = invoiceSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -384,7 +385,7 @@ export async function updateInvoiceOp(id: number, raw: unknown, actor: Actor): P
  * back out of stock (a reversing 'adjustment' is logged), which is refused if some were
  * already sold.
  */
-export async function deleteInvoiceOp(id: number, actor: Actor): Promise<OpResult> {
+async function deleteInvoiceOpUnlogged(id: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.transaction(async (tx) => {
@@ -433,7 +434,7 @@ export async function deleteInvoiceOp(id: number, actor: Actor): Promise<OpResul
 // ---------------------------------------------------------------------------
 // Payments
 // ---------------------------------------------------------------------------
-export async function recordPaymentOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number; balance: string }>> {
+async function recordPaymentOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number; balance: string }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = paymentSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -475,7 +476,7 @@ export async function recordPaymentOp(raw: unknown, actor: Actor): Promise<OpRes
   }
 }
 
-export async function setChequeStatusOp(
+async function setChequeStatusOpUnlogged(
   paymentId: number,
   status: 'pending' | 'cleared' | 'bounced',
   actor: Actor,
@@ -506,7 +507,7 @@ export async function setChequeStatusOp(
   }
 }
 
-export async function deletePaymentOp(paymentId: number, actor: Actor): Promise<OpResult> {
+async function deletePaymentOpUnlogged(paymentId: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.transaction(async (tx) => {
@@ -548,7 +549,7 @@ export const returnSchema = z.object({
  * credits the invoice: it lowers what is owed, or becomes refundable credit if already paid.
  * Quantities are capped by what the invoice delivered minus earlier returns, and by stock on hand.
  */
-export async function createReturnOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number; total: string }>> {
+async function createReturnOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number; total: string }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = returnSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -651,7 +652,7 @@ export async function createReturnOp(raw: unknown, actor: Actor): Promise<OpResu
 }
 
 /** Undoes a return: the goods go back into stock and the credit disappears (refused if already refunded or used). */
-export async function deleteReturnOp(returnId: number, actor: Actor): Promise<OpResult> {
+async function deleteReturnOpUnlogged(returnId: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.transaction(async (tx) => {
@@ -698,7 +699,7 @@ export const refundSchema = z.object({
 });
 
 /** The supplier paid money back against the credit from returned goods. */
-export async function recordRefundOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
+async function recordRefundOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = refundSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -719,7 +720,7 @@ export async function recordRefundOp(raw: unknown, actor: Actor): Promise<OpResu
   }
 }
 
-export async function deleteRefundOp(refundId: number, actor: Actor): Promise<OpResult> {
+async function deleteRefundOpUnlogged(refundId: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.delete(supplierRefunds).where(eq(supplierRefunds.id, refundId));
@@ -737,7 +738,7 @@ export const applyCreditSchema = z.object({
 });
 
 /** Uses credit from one invoice to pay another invoice of the same supplier. */
-export async function applyCreditOp(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
+async function applyCreditOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   if (!isOwner(actor)) return forbidden();
   const parsed = applyCreditSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -780,7 +781,7 @@ export async function applyCreditOp(raw: unknown, actor: Actor): Promise<OpResul
 // ---------------------------------------------------------------------------
 // Price list
 // ---------------------------------------------------------------------------
-export async function savePriceItemOp(raw: unknown, actor: Actor): Promise<OpResult> {
+async function savePriceItemOpUnlogged(raw: unknown, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   const parsed = priceItemSchema.safeParse(raw);
   if (!parsed.success) return fail(parsed.error);
@@ -800,7 +801,7 @@ export async function savePriceItemOp(raw: unknown, actor: Actor): Promise<OpRes
   }
 }
 
-export async function deletePriceItemOp(id: number, actor: Actor): Promise<OpResult> {
+async function deletePriceItemOpUnlogged(id: number, actor: Actor): Promise<OpResult> {
   if (!isOwner(actor)) return forbidden();
   try {
     await db.delete(supplierPriceItems).where(eq(supplierPriceItems.id, id));
@@ -808,4 +809,236 @@ export async function deletePriceItemOp(id: number, actor: Actor): Promise<OpRes
   } catch (err) {
     return { success: false, error: errMessage(err, 'Could not delete the price.') };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Activity log: each change is recorded once it has been saved
+// ---------------------------------------------------------------------------
+
+const SUPPLIER_FIELDS = {
+  name: 'Name',
+  contactPerson: 'Contact',
+  phone: 'Phone',
+  email: 'Email',
+  address: 'Address',
+  paymentTermsDays: 'Payment terms (days)',
+  notes: 'Notes',
+  active: 'Active',
+} as const;
+const INVOICE_FIELDS = { invoiceNumber: 'Invoice no.', invoiceDate: 'Invoice date', dueDate: 'Due date', amount: 'Amount', notes: 'Notes' } as const;
+
+async function supplierRow(id: number) {
+  const [row] = await db.select().from(suppliers).where(eq(suppliers.id, id));
+  return row ?? null;
+}
+async function invoiceRow(id: number) {
+  const [row] = await db.select().from(supplierInvoices).where(eq(supplierInvoices.id, id));
+  return row ?? null;
+}
+async function invoiceLabel(id: number | null | undefined): Promise<string> {
+  if (!id) return 'an invoice';
+  const inv = await invoiceRow(id);
+  return inv ? `invoice ${inv.invoiceNumber} of ${await supplierLabel(inv.supplierId)}` : `invoice #${id}`;
+}
+const method = (m: string) => m.replace('_', ' ');
+
+export async function createSupplierOp(...args: Parameters<typeof createSupplierOpUnlogged>): ReturnType<typeof createSupplierOpUnlogged> {
+  const res = await createSupplierOpUnlogged(...args);
+  if (res.success && res.data) {
+    await logActivity(args[1], { action: 'supplier.create', area: 'suppliers', entityId: res.data.id, summary: `Added supplier ${await supplierLabel(res.data.id)}` });
+  }
+  return res;
+}
+
+export async function updateSupplierOp(...args: Parameters<typeof updateSupplierOpUnlogged>): ReturnType<typeof updateSupplierOpUnlogged> {
+  const before = await supplierRow(args[0]);
+  const res = await updateSupplierOpUnlogged(...args);
+  if (res.success) {
+    const after = await supplierRow(args[0]);
+    const changes = diffFields(before ?? {}, after ?? {}, SUPPLIER_FIELDS);
+    if (changes.length > 0) {
+      await logActivity(args[2], { action: 'supplier.update', area: 'suppliers', entityId: args[0], summary: `Edited supplier ${after?.name ?? before?.name ?? `#${args[0]}`}`, changes });
+    }
+  }
+  return res;
+}
+
+export async function deleteSupplierOp(...args: Parameters<typeof deleteSupplierOpUnlogged>): ReturnType<typeof deleteSupplierOpUnlogged> {
+  const before = await supplierRow(args[0]);
+  const res = await deleteSupplierOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], { action: 'supplier.delete', area: 'suppliers', entityId: args[0], summary: `Deleted supplier ${before?.name ?? `#${args[0]}`}` });
+  }
+  return res;
+}
+
+export async function createInvoiceOp(...args: Parameters<typeof createInvoiceOpUnlogged>): ReturnType<typeof createInvoiceOpUnlogged> {
+  const res = await createInvoiceOpUnlogged(...args);
+  if (res.success && res.data) {
+    const inv = await invoiceRow(res.data.id);
+    const items = (args[0] as { items?: unknown[] })?.items?.length ?? 0;
+    await logActivity(args[1], {
+      action: 'supplier.invoice_create',
+      area: 'suppliers',
+      entityId: res.data.id,
+      summary: `Added ${await invoiceLabel(res.data.id)}: ${rs(inv?.amount)}${items ? `, ${items} product line${items === 1 ? '' : 's'} received into stock` : ''}`,
+    });
+  }
+  return res;
+}
+
+export async function updateInvoiceOp(...args: Parameters<typeof updateInvoiceOpUnlogged>): ReturnType<typeof updateInvoiceOpUnlogged> {
+  const before = await invoiceRow(args[0]);
+  const res = await updateInvoiceOpUnlogged(...args);
+  if (res.success) {
+    const after = await invoiceRow(args[0]);
+    await logActivity(args[2], {
+      action: 'supplier.invoice_update',
+      area: 'suppliers',
+      entityId: args[0],
+      summary: `Edited ${await invoiceLabel(args[0])}`,
+      changes: diffFields(before ?? {}, after ?? {}, INVOICE_FIELDS),
+    });
+  }
+  return res;
+}
+
+export async function deleteInvoiceOp(...args: Parameters<typeof deleteInvoiceOpUnlogged>): ReturnType<typeof deleteInvoiceOpUnlogged> {
+  const before = await invoiceRow(args[0]);
+  const label = await invoiceLabel(args[0]);
+  const res = await deleteInvoiceOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], { action: 'supplier.invoice_delete', area: 'suppliers', entityId: args[0], summary: `Deleted ${label} (${rs(before?.amount)})` });
+  }
+  return res;
+}
+
+export async function recordPaymentOp(...args: Parameters<typeof recordPaymentOpUnlogged>): ReturnType<typeof recordPaymentOpUnlogged> {
+  const res = await recordPaymentOpUnlogged(...args);
+  if (res.success && res.data) {
+    const input = args[0] as { invoiceId: number; amount: string; method: string; chequeNumber?: string | null };
+    await logActivity(args[1], {
+      action: 'supplier.payment',
+      area: 'suppliers',
+      entityId: input.invoiceId,
+      summary: `Paid ${rs(input.amount)} by ${method(input.method)}${input.chequeNumber ? ` (cheque ${input.chequeNumber})` : ''} on ${await invoiceLabel(input.invoiceId)}, still owed ${rs(res.data.balance)}`,
+    });
+  }
+  return res;
+}
+
+export async function setChequeStatusOp(...args: Parameters<typeof setChequeStatusOpUnlogged>): ReturnType<typeof setChequeStatusOpUnlogged> {
+  const [pay] = await db.select().from(supplierPayments).where(eq(supplierPayments.id, args[0]));
+  const res = await setChequeStatusOpUnlogged(...args);
+  if (res.success && pay) {
+    await logActivity(args[2], {
+      action: 'supplier.cheque_status',
+      area: 'suppliers',
+      entityId: pay.invoiceId,
+      summary: `Marked cheque ${pay.chequeNumber ?? ''} of ${rs(pay.amount)} on ${await invoiceLabel(pay.invoiceId)} as ${args[1]}`.replace('  ', ' '),
+    });
+  }
+  return res;
+}
+
+export async function deletePaymentOp(...args: Parameters<typeof deletePaymentOpUnlogged>): ReturnType<typeof deletePaymentOpUnlogged> {
+  const [pay] = await db.select().from(supplierPayments).where(eq(supplierPayments.id, args[0]));
+  const label = pay ? await invoiceLabel(pay.invoiceId) : 'an invoice';
+  const res = await deletePaymentOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], {
+      action: 'supplier.payment_delete',
+      area: 'suppliers',
+      entityId: pay?.invoiceId ?? null,
+      summary: `Deleted a payment of ${rs(pay?.amount)} (${method(pay?.method ?? '')}) on ${label}`,
+    });
+  }
+  return res;
+}
+
+export async function createReturnOp(...args: Parameters<typeof createReturnOpUnlogged>): ReturnType<typeof createReturnOpUnlogged> {
+  const res = await createReturnOpUnlogged(...args);
+  if (res.success && res.data) {
+    const input = args[0] as { invoiceId: number; reason?: string | null; creditNoteNumber?: string | null };
+    await logActivity(args[1], {
+      action: 'supplier.return_create',
+      area: 'suppliers',
+      entityId: input.invoiceId,
+      summary: `Returned goods worth ${rs(res.data.total)} on ${await invoiceLabel(input.invoiceId)}${input.creditNoteNumber ? `, credit note ${input.creditNoteNumber}` : ''}${input.reason ? `: "${input.reason}"` : ''}`,
+    });
+  }
+  return res;
+}
+
+export async function deleteReturnOp(...args: Parameters<typeof deleteReturnOpUnlogged>): ReturnType<typeof deleteReturnOpUnlogged> {
+  const [ret] = await db.select().from(supplierReturns).where(eq(supplierReturns.id, args[0]));
+  const label = ret ? await invoiceLabel(ret.invoiceId) : 'an invoice';
+  const res = await deleteReturnOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], { action: 'supplier.return_delete', area: 'suppliers', entityId: ret?.invoiceId ?? null, summary: `Deleted a goods return of ${rs(ret?.total)} on ${label}` });
+  }
+  return res;
+}
+
+export async function recordRefundOp(...args: Parameters<typeof recordRefundOpUnlogged>): ReturnType<typeof recordRefundOpUnlogged> {
+  const res = await recordRefundOpUnlogged(...args);
+  if (res.success) {
+    const input = args[0] as { invoiceId: number; amount: string; method: string };
+    await logActivity(args[1], {
+      action: 'supplier.refund',
+      area: 'suppliers',
+      entityId: input.invoiceId,
+      summary: `Supplier refunded ${rs(input.amount)} by ${method(input.method)} on ${await invoiceLabel(input.invoiceId)}`,
+    });
+  }
+  return res;
+}
+
+export async function deleteRefundOp(...args: Parameters<typeof deleteRefundOpUnlogged>): ReturnType<typeof deleteRefundOpUnlogged> {
+  const [ref] = await db.select().from(supplierRefunds).where(eq(supplierRefunds.id, args[0]));
+  const label = ref ? await invoiceLabel(ref.invoiceId) : 'an invoice';
+  const res = await deleteRefundOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], { action: 'supplier.refund_delete', area: 'suppliers', entityId: ref?.invoiceId ?? null, summary: `Deleted a supplier refund of ${rs(ref?.amount)} on ${label}` });
+  }
+  return res;
+}
+
+export async function applyCreditOp(...args: Parameters<typeof applyCreditOpUnlogged>): ReturnType<typeof applyCreditOpUnlogged> {
+  const res = await applyCreditOpUnlogged(...args);
+  if (res.success) {
+    const input = args[0] as { fromInvoiceId: number; toInvoiceId: number; amount: string };
+    await logActivity(args[1], {
+      action: 'supplier.apply_credit',
+      area: 'suppliers',
+      entityId: input.toInvoiceId,
+      summary: `Used ${rs(input.amount)} of credit from ${await invoiceLabel(input.fromInvoiceId)} to pay ${await invoiceLabel(input.toInvoiceId)}`,
+    });
+  }
+  return res;
+}
+
+export async function savePriceItemOp(...args: Parameters<typeof savePriceItemOpUnlogged>): ReturnType<typeof savePriceItemOpUnlogged> {
+  const input = args[0] as { id?: number; supplierId: number; itemName: string; unitPrice: string };
+  const [before] = input?.id ? await db.select().from(supplierPriceItems).where(eq(supplierPriceItems.id, input.id)) : [];
+  const res = await savePriceItemOpUnlogged(...args);
+  if (res.success) {
+    await logActivity(args[1], {
+      action: before ? 'supplier.price_update' : 'supplier.price_add',
+      area: 'suppliers',
+      entityId: input.supplierId,
+      summary: `${before ? 'Changed' : 'Added'} ${await supplierLabel(input.supplierId)}'s price for ${input.itemName}: ${rs(input.unitPrice)}`,
+      changes: before ? diffFields(before, { ...before, ...input }, { itemName: 'Item', partNumber: 'Part no.', unitPrice: 'Price', priceDate: 'Price date', notes: 'Notes' }) : null,
+    });
+  }
+  return res;
+}
+
+export async function deletePriceItemOp(...args: Parameters<typeof deletePriceItemOpUnlogged>): ReturnType<typeof deletePriceItemOpUnlogged> {
+  const [item] = await db.select().from(supplierPriceItems).where(eq(supplierPriceItems.id, args[0]));
+  const res = await deletePriceItemOpUnlogged(...args);
+  if (res.success && item) {
+    await logActivity(args[1], { action: 'supplier.price_delete', area: 'suppliers', entityId: item.supplierId, summary: `Removed ${await supplierLabel(item.supplierId)}'s price for ${item.itemName}` });
+  }
+  return res;
 }

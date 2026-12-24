@@ -18,6 +18,7 @@ import {
   type CreditDueSummary,
   type OpenBill,
 } from '@/src/lib/credit-due';
+import { customerLabel, diffFields, logActivity, rs } from '@/src/lib/activity-log';
 
 /*
  * Customers (garages, wholesale buyers, regulars), their price level and what they owe.
@@ -183,7 +184,7 @@ const phoneTaken = (name: string): OpResult<never> => ({
   fieldErrors: { phone: `Already used by ${name}` },
 });
 
-export async function createCustomerOp(input: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
+async function createCustomerOpUnlogged(input: unknown, actor: Actor): Promise<OpResult<{ id: number }>> {
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error);
   const data = parsed.data;
@@ -205,7 +206,7 @@ export async function createCustomerOp(input: unknown, actor: Actor): Promise<Op
   }
 }
 
-export async function updateCustomerOp(customerId: number, input: unknown, actor: Actor): Promise<OpResult> {
+async function updateCustomerOpUnlogged(customerId: number, input: unknown, actor: Actor): Promise<OpResult> {
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can edit customers.' };
   const parsed = customerSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error);
@@ -227,7 +228,7 @@ export async function updateCustomerOp(customerId: number, input: unknown, actor
 // Payments towards what a customer owes
 // ---------------------------------------------------------------------------
 
-export async function recordCustomerPaymentOp(
+async function recordCustomerPaymentOpUnlogged(
   input: unknown,
   actor: Actor,
 ): Promise<OpResult<{ id: number; balance: string }>> {
@@ -285,7 +286,7 @@ export async function recordCustomerPaymentOp(
   }
 }
 
-export async function deleteCustomerPaymentOp(paymentId: number, actor: Actor): Promise<OpResult> {
+async function deleteCustomerPaymentOpUnlogged(paymentId: number, actor: Actor): Promise<OpResult> {
   if (actor.role !== 'owner') return { success: false, error: 'Only the owner can delete payments.' };
   const [res] = await db
     .delete(customerPayments)
@@ -576,4 +577,89 @@ export async function getTotalReceivable(): Promise<string> {
     })
     .from(sql`(SELECT 1) AS one`);
   return new Decimal(row?.owed ?? 0).toFixed(2);
+}
+
+// ---------------------------------------------------------------------------
+// Activity log: each change is recorded once it has been saved
+// ---------------------------------------------------------------------------
+
+const CUSTOMER_FIELDS = {
+  name: 'Name',
+  phone: 'Phone',
+  priceLevel: 'Price level',
+  creditLimit: 'Credit limit',
+  creditDays: 'Days to pay',
+  address: 'Address',
+  notes: 'Notes',
+  isActive: 'Active',
+} as const;
+
+async function customerRow(id: number) {
+  const [row] = await db.select().from(customers).where(eq(customers.id, id));
+  return row ?? null;
+}
+
+export async function createCustomerOp(...args: Parameters<typeof createCustomerOpUnlogged>): ReturnType<typeof createCustomerOpUnlogged> {
+  const res = await createCustomerOpUnlogged(...args);
+  if (res.success && res.data) {
+    const c = await customerRow(res.data.id);
+    await logActivity(args[1], {
+      action: 'customer.create',
+      area: 'customers',
+      entityId: res.data.id,
+      summary: `Added customer ${c?.name ?? `#${res.data.id}`}${c ? ` (${c.priceLevel}, limit ${c.creditLimit ? rs(c.creditLimit) : 'none'})` : ''}`,
+    });
+  }
+  return res;
+}
+
+export async function updateCustomerOp(...args: Parameters<typeof updateCustomerOpUnlogged>): ReturnType<typeof updateCustomerOpUnlogged> {
+  const before = await customerRow(args[0]);
+  const res = await updateCustomerOpUnlogged(...args);
+  if (res.success) {
+    const after = await customerRow(args[0]);
+    const changes = diffFields(before ?? {}, after ?? {}, CUSTOMER_FIELDS);
+    if (changes.length > 0) {
+      await logActivity(args[2], {
+        action: 'customer.update',
+        area: 'customers',
+        entityId: args[0],
+        summary: `Edited customer ${after?.name ?? before?.name ?? `#${args[0]}`}`,
+        changes,
+      });
+    }
+  }
+  return res;
+}
+
+export async function recordCustomerPaymentOp(
+  ...args: Parameters<typeof recordCustomerPaymentOpUnlogged>
+): ReturnType<typeof recordCustomerPaymentOpUnlogged> {
+  const res = await recordCustomerPaymentOpUnlogged(...args);
+  if (res.success && res.data) {
+    const input = args[0] as { customerId: number; amount: string; method: string; reference?: string | null };
+    await logActivity(args[1], {
+      action: 'customer.payment',
+      area: 'customers',
+      entityId: input.customerId,
+      summary: `Payment of ${rs(input.amount)} by ${input.method.replace('_', ' ')} from ${await customerLabel(input.customerId)}${input.reference ? ` (ref ${input.reference})` : ''}, now owes ${rs(res.data.balance)}`,
+    });
+  }
+  return res;
+}
+
+export async function deleteCustomerPaymentOp(
+  ...args: Parameters<typeof deleteCustomerPaymentOpUnlogged>
+): ReturnType<typeof deleteCustomerPaymentOpUnlogged> {
+  const [payment] = await db.select().from(customerPayments).where(eq(customerPayments.id, args[0]));
+  const res = await deleteCustomerPaymentOpUnlogged(...args);
+  if (res.success && payment) {
+    await logActivity(args[1], {
+      action: 'customer.payment_delete',
+      area: 'customers',
+      entityId: payment.customerId,
+      summary: `Deleted a payment of ${rs(payment.amount)} (${payment.method.replace('_', ' ')}) from ${await customerLabel(payment.customerId)}`,
+    });
+  }
+  return res;
 }

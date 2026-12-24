@@ -4,11 +4,17 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { auth } from '@/src/lib/auth';
-import { requireOwner } from '@/src/lib/auth-guards';
+import { requireOwner, requireSuperAdmin } from '@/src/lib/auth-guards';
 import { getDbErrorKind, mapDatabaseError } from '@/src/lib/db-errors';
 import { eq } from 'drizzle-orm';
 import { db } from '@/src/db';
 import { user } from '@/src/db/auth-schema';
+import { logActivity } from '@/src/lib/activity-log';
+
+async function staffName(userId: string) {
+  const [row] = await db.select({ name: user.name, email: user.email }).from(user).where(eq(user.id, userId));
+  return row ? `${row.name} (${row.email})` : userId;
+}
 
 /** The person must pick their own password at next login (the owner knows this one). */
 async function requirePasswordChange(userId: string) {
@@ -16,6 +22,8 @@ async function requirePasswordChange(userId: string) {
 }
 
 const createCashierSchema = z.object({
+  /** Only the super admin may add an owner; the shop owner adds cashiers. */
+  role: z.enum(['cashier', 'owner']).default('cashier'),
   name: z.string().trim().min(2, 'Name must be at least 2 characters'),
   email: z.string().trim().email('Invalid email address').toLowerCase(),
   password: z.string().min(8, 'Password must be at least 8 characters'),
@@ -35,9 +43,10 @@ export async function createCashierAction(formData: {
   name: string;
   email: string;
   password: string;
+  role?: 'cashier' | 'owner';
 }) {
   const reqHeaders = await headers();
-  await requireOwner();
+  const { user: owner } = formData?.role === 'owner' ? await requireSuperAdmin() : await requireOwner();
 
   const validated = createCashierSchema.safeParse(formData);
   if (!validated.success) {
@@ -47,7 +56,7 @@ export async function createCashierAction(formData: {
     };
   }
 
-  const { name, email, password } = validated.data;
+  const { name, email, password, role } = validated.data;
 
   try {
     const res = await auth.api.createUser({
@@ -56,10 +65,11 @@ export async function createCashierAction(formData: {
         name,
         email,
         password,
-        role: 'cashier',
+        role,
       },
     });
     await requirePasswordChange(res.user.id);
+    await logActivity(owner, { action: 'staff.create', area: 'staff', entityId: res.user.id, summary: `Added ${role} ${name} (${email})` });
 
     revalidatePath('/users');
     return {
@@ -122,6 +132,12 @@ export async function toggleUserStatusAction(params: {
         },
       });
     }
+    await logActivity(currentOwner, {
+      action: banned ? 'staff.deactivate' : 'staff.activate',
+      area: 'staff',
+      entityId: userId,
+      summary: `${banned ? 'Deactivated' : 'Re-activated'} ${await staffName(userId)}`,
+    });
 
     revalidatePath('/users');
     return { success: true };
@@ -139,7 +155,7 @@ export async function resetPasswordAction(params: {
   newPassword: string;
 }) {
   const reqHeaders = await headers();
-  await requireOwner();
+  const { user: owner } = await requireOwner();
 
   const validated = resetPasswordSchema.safeParse(params);
   if (!validated.success) {
@@ -162,6 +178,7 @@ export async function resetPasswordAction(params: {
     await requirePasswordChange(userId);
     // Sign them out everywhere, so an old login can't keep going on the previous password
     await auth.api.revokeUserSessions({ headers: reqHeaders, body: { userId } });
+    await logActivity(owner, { action: 'staff.reset_password', area: 'staff', entityId: userId, summary: `Reset the password of ${await staffName(userId)}` });
 
     revalidatePath('/users');
     return { success: true };

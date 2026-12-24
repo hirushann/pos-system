@@ -21,6 +21,9 @@ export const user = mysqlTable(
     banExpires: ts('ban_expires'),
     // Set when the owner (or create-owner) gives someone a password: they must choose their own
     mustChangePassword: boolean('must_change_password').default(false).notNull(),
+    // The developer's hidden login (npm run create-superadmin): an owner who can also read the
+    // activity log. Left out of the Staff page, and the shop owner cannot change or remove it.
+    isSuperAdmin: boolean('is_super_admin').default(false).notNull(),
   },
   (table) => [
     check('user_role_check', sql`${table.role} IN ('owner', 'cashier')`),

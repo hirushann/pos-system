@@ -1,5 +1,6 @@
 'use server';
 
+import { logActivity } from '@/src/lib/activity-log';
 import { headers } from 'next/headers';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -57,6 +58,7 @@ export async function changeOwnPassword(
   // Keep this login, end the others (e.g. a counter PC still signed in on the old password)
   await auth.api.revokeOtherSessions({ headers: reqHeaders });
   await db.update(user).set({ mustChangePassword: false }).where(eq(user.id, me.id));
+  await logActivity(me, { action: 'staff.change_own_password', area: 'staff', entityId: me.id, summary: 'Changed their own password' });
 
   return { success: true };
 }

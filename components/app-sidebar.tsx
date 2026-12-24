@@ -20,6 +20,7 @@ import {
   Contact,
   CloudOff,
   ClipboardCheck,
+  History,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useSidebar } from '@/components/sidebar-context';
@@ -45,6 +46,8 @@ interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   ownerOnly?: boolean;
+  /** Only the developer's super admin login. */
+  superAdminOnly?: boolean;
   /** Shows the count of offline sales the owner still has to check. */
   badge?: 'offlineFlags';
 }
@@ -64,14 +67,17 @@ const navItems: NavItem[] = [
   { title: 'Reports', href: '/reports', icon: BarChart3, ownerOnly: true },
   { title: 'Users', href: '/users', icon: Users, ownerOnly: true },
   { title: 'Settings', href: '/settings', icon: Settings, ownerOnly: true },
+  { title: 'Activity log', href: '/activity', icon: History, ownerOnly: true, superAdminOnly: true },
 ];
 
 export function AppSidebar({
   shopName,
   isOwner: ownerFromServer,
+  isSuperAdmin = false,
   offlineFlagCount = 0,
 }: {
   shopName: string;
+  isSuperAdmin?: boolean;
   /** From the server, so the menu stays right when the session can't be checked (offline). */
   isOwner?: boolean;
   offlineFlagCount?: number;
@@ -81,7 +87,7 @@ export function AppSidebar({
   const { data: session } = useSession();
   const isOwner = ownerFromServer ?? session?.user?.role === 'owner';
 
-  const visibleItems = navItems.filter((item) => !item.ownerOnly || isOwner);
+  const visibleItems = navItems.filter((item) => (!item.ownerOnly || isOwner) && (!item.superAdminOnly || isSuperAdmin));
 
   const renderNavLinks = (collapsed: boolean, onItemClick?: () => void) => {
     return (

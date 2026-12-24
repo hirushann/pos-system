@@ -10,6 +10,7 @@ import { getColomboDateString, getColomboDayRange } from '@/src/lib/dates';
 import type { ServerActionResult } from '@/src/lib/sales-ops';
 import { getDbErrorKind } from '@/src/lib/db-errors';
 import { normaliseMoneyInput } from '@/src/lib/money-input';
+import { logActivity, rs } from '@/src/lib/activity-log';
 
 /*
  * End-of-day cash-up for the shop's single shared drawer, one per Colombo calendar day:
@@ -204,7 +205,7 @@ export async function closeCashUp(rawInput: CloseCashUpInput): Promise<ServerAct
  * Closes today. Anyone can close the day once; only the owner can recount a closed day
  * (which recalculates the figures, e.g. after a late sale).
  */
-export async function executeCloseCashUp(
+async function executeCloseCashUpUnlogged(
   rawInput: CloseCashUpInput,
   currentUser: { id: string; role?: string | null },
   date: string = getColomboDateString(),
@@ -273,4 +274,25 @@ export async function executeCloseCashUp(
     }
     return { success: false, error: err instanceof Error ? err.message : 'Failed to close the day.' };
   }
+}
+
+// Activity log: recorded once the cash-up is saved
+export async function executeCloseCashUp(
+  ...args: Parameters<typeof executeCloseCashUpUnlogged>
+): ReturnType<typeof executeCloseCashUpUnlogged> {
+  const res = await executeCloseCashUpUnlogged(...args);
+  if (res.success && res.data) {
+    const c = res.data;
+    const diff = Number(c.difference);
+    await logActivity(args[1], {
+      action: 'cashup.close',
+      area: 'cashup',
+      entityId: c.businessDate,
+      summary:
+        `Closed ${c.businessDate}: counted ${rs(c.countedCash)}, expected ${rs(c.expectedCash)}, ` +
+        (diff === 0 ? 'no difference' : diff < 0 ? `short ${rs(-diff)}` : `over ${rs(diff)}`) +
+        (c.notes ? `. Note: "${c.notes}"` : ''),
+    });
+  }
+  return res;
 }

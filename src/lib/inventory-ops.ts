@@ -11,6 +11,7 @@ import { eq } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { mapDatabaseError } from '@/src/lib/db-errors';
+import { logActivity, productLabel } from '@/src/lib/activity-log';
 
 const adjustStockSchema = z.object({
   productId: z.number().int().positive('Please select a valid product'),
@@ -41,7 +42,7 @@ export async function adjustStock(
   return executeAdjustStock(rawInput, user);
 }
 
-export async function executeAdjustStock(
+async function executeAdjustStockUnlogged(
   rawInput: AdjustStockInput,
   user: { id: string; role?: string | null },
 ): Promise<ServerActionResult<{ productId: number; newStock: number }>> {
@@ -127,4 +128,23 @@ export async function executeAdjustStock(
       error: mapDatabaseError(err, 'Failed to adjust stock.'),
     };
   }
+}
+
+// Activity log: recorded once the stock change is saved
+export async function executeAdjustStock(
+  ...args: Parameters<typeof executeAdjustStockUnlogged>
+): ReturnType<typeof executeAdjustStockUnlogged> {
+  const res = await executeAdjustStockUnlogged(...args);
+  if (res.success && res.data) {
+    const input = args[0] as { changeQty: number; reason: string; note?: string | null };
+    const label = await productLabel(res.data.productId);
+    await logActivity(args[1], {
+      action: 'stock.adjust',
+      area: 'stock',
+      entityId: res.data.productId,
+      summary: `${input.reason === 'received' ? 'Received' : 'Adjusted'} ${input.changeQty > 0 ? '+' : ''}${input.changeQty} of ${label}${input.note ? `: "${input.note}"` : ''}`,
+      changes: [{ field: 'Stock', from: String(res.data.newStock - input.changeQty), to: String(res.data.newStock) }],
+    });
+  }
+  return res;
 }

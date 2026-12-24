@@ -62,6 +62,8 @@ export interface StaffUser {
 interface UsersTableProps {
   users: StaffUser[];
   currentUserId: string;
+  /** The super admin may also add owners. */
+  canAddOwner?: boolean;
 }
 
 function generateRandomPassword(length = 12): string {
@@ -73,9 +75,11 @@ function generateRandomPassword(length = 12): string {
   return pwd;
 }
 
-export function UsersTable({ users, currentUserId }: UsersTableProps) {
+export function UsersTable({ users, currentUserId, canAddOwner = false }: UsersTableProps) {
   const [searchTerm, setSearchTerm] = React.useState('');
   const [isAddOpen, setIsAddOpen] = React.useState(false);
+  const [newRole, setNewRole] = React.useState<'cashier' | 'owner'>('cashier');
+  const roleLabel = newRole === 'owner' ? 'Owner' : 'Cashier';
   const [isResetOpen, setIsResetOpen] = React.useState(false);
   const [selectedUser, setSelectedUser] = React.useState<StaffUser | null>(null);
 
@@ -104,7 +108,8 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
     );
   }, [users, searchTerm]);
 
-  const handleOpenAdd = () => {
+  const handleOpenAdd = (role: 'cashier' | 'owner' = 'cashier') => {
+    setNewRole(role);
     setName('');
     setEmail('');
     setPassword(generateRandomPassword(12));
@@ -121,15 +126,16 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
         name: name.trim(),
         email: email.trim(),
         password,
+        role: newRole,
       });
 
       if (!res.success) {
-        toast.error(res.error || 'Failed to create cashier');
+        toast.error(res.error || `Failed to create ${newRole}`);
         setIsSubmitting(false);
         return;
       }
 
-      toast.success(`Cashier ${name} created successfully!`);
+      toast.success(`${roleLabel} ${name} created. They will choose their own password at first sign-in.`);
       setIsAddOpen(false);
     } catch {
       toast.error('An unexpected error occurred.');
@@ -222,10 +228,18 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
             className="pl-9 h-9"
           />
         </div>
-        <Button onClick={handleOpenAdd} className="gap-2 shrink-0">
-          <UserPlus className="h-4 w-4" />
-          <span>Add Cashier</span>
-        </Button>
+        <div className="flex shrink-0 gap-2">
+          {canAddOwner && (
+            <Button variant="outline" onClick={() => handleOpenAdd('owner')} className="gap-2">
+              <UserPlus className="h-4 w-4" />
+              <span>Add Owner</span>
+            </Button>
+          )}
+          <Button onClick={() => handleOpenAdd('cashier')} className="gap-2">
+            <UserPlus className="h-4 w-4" />
+            <span>Add Cashier</span>
+          </Button>
+        </div>
       </div>
 
       {/* Staff Table */}
@@ -349,9 +363,11 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add New Cashier</DialogTitle>
+            <DialogTitle>Add New {roleLabel}</DialogTitle>
             <DialogDescription>
-              Create a staff account for a cashier. They will use these credentials to log in.
+              {newRole === 'owner'
+                ? 'An owner can do everything in the shop: prices, stock, voids, reports, settings and staff.'
+                : 'Create a staff account for a cashier. They will use these credentials to log in.'}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateCashier} className="space-y-4 py-2">
@@ -413,7 +429,7 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Share this password with the cashier.
+                Share this password with the {newRole}. They must choose their own password the first time they sign in.
               </p>
             </div>
 
@@ -433,7 +449,7 @@ export function UsersTable({ users, currentUserId }: UsersTableProps) {
                     <span>Creating...</span>
                   </>
                 ) : (
-                  'Create Cashier'
+                  `Create ${roleLabel}`
                 )}
               </Button>
             </DialogFooter>

@@ -1041,3 +1041,35 @@ export const offlineRejectedBills = mysqlTable(
   },
   (t) => [index('offline_rejected_bills_resolved_idx').on(t.resolvedAt)],
 );
+
+/**
+ * Who did what: one row per change (sale, edit, delete, payment, setting, import) and per
+ * sign-in, sign-out or failed sign-in. Only a super admin can read it. No foreign keys, so an
+ * entry outlives the user or record it is about; the name and role are copied in for that.
+ * Entries older than a year are deleted (src/lib/activity-log.ts).
+ */
+export const activityLog = mysqlTable(
+  'activity_log',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    createdAt: ts('created_at').notNull().default(nowSql),
+    userId: varchar('user_id', { length: 255 }),
+    userName: varchar('user_name', { length: 255 }),
+    userRole: varchar('user_role', { length: 32 }),
+    /** e.g. sale.complete, product.update, auth.sign_in_failed */
+    action: varchar('action', { length: 64 }).notNull(),
+    /** The page area it belongs to, for filtering: sales, products, customers, ... */
+    area: varchar('area', { length: 32 }).notNull(),
+    entityId: varchar('entity_id', { length: 64 }),
+    summary: varchar('summary', { length: 500 }).notNull(),
+    /** For edits: [{ field, from, to }] */
+    changes: json('changes'),
+    ip: varchar('ip', { length: 64 }),
+  },
+  (t) => [
+    index('activity_log_created_at_idx').on(t.createdAt),
+    index('activity_log_user_idx').on(t.userId, t.createdAt),
+    index('activity_log_area_idx').on(t.area, t.createdAt),
+    index('activity_log_entity_idx').on(t.area, t.entityId),
+  ],
+);

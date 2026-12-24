@@ -22,7 +22,7 @@ export default async function AppLayout({
     <OfflineTillProvider user={{ id: user.id, name: user.name, role: isOwner ? 'owner' : 'cashier' }}>
       <SidebarProvider>
         <div className="flex min-h-screen w-full bg-muted/20">
-          <AppSidebar shopName={shopName} isOwner={isOwner} offlineFlagCount={offlineFlagCount} />
+          <AppSidebar shopName={shopName} isOwner={isOwner} isSuperAdmin={!!user.isSuperAdmin} offlineFlagCount={offlineFlagCount} />
           <div className="flex flex-1 flex-col overflow-hidden">
             <AppHeader shopName={shopName} />
             <main className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
