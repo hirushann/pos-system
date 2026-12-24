@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { formatLKR } from '@/src/lib/money';
+import { formatDueDate } from '@/src/lib/credit-due';
 import { CheckCircle2, CloudOff, Printer, PlusCircle } from 'lucide-react';
 
 interface SaleSuccessDialogProps {
@@ -24,6 +25,7 @@ interface SaleSuccessDialogProps {
     chequeNumber?: string | null;
     customerName?: string | null;
     customerBalance?: string | null;
+    dueDate?: string | null;
     /** Billed with no internet: saved on this till until it syncs. */
     offline?: boolean;
   } | null;
@@ -118,6 +120,13 @@ export function SaleSuccessDialog({
               <span className="font-mono text-base font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                 {formatLKR(saleData.customerBalance ?? '0')}
               </span>
+            </div>
+          )}
+
+          {saleData.paymentMethod === 'credit' && saleData.dueDate && (
+            <div className="flex justify-between items-center text-sm text-muted-foreground">
+              <span>Pay by:</span>
+              <span className="font-semibold text-foreground">{formatDueDate(saleData.dueDate)}</span>
             </div>
           )}
 

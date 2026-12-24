@@ -44,6 +44,7 @@ const SAMPLE_SALE: SaleDetail = {
   customerId: null,
   priceLevel: 'retail',
   customerBalanceAfter: null,
+  dueDate: null,
   voidedAt: null,
   voidedById: null,
   voidedByName: null,

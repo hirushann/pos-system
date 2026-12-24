@@ -28,6 +28,7 @@ import {
 } from '@/src/lib/offline-ops';
 import { executeCloseCashUp } from '@/src/lib/cash-up-ops';
 import { getColomboDateString } from '@/src/lib/dates';
+import { defaultDueDate } from '@/src/lib/credit-due';
 import { lookupLocalBarcode, searchLocalCustomers, searchLocalParts } from '@/src/lib/offline/search';
 import { computeOfflineSale, formatOfflineReceipt, nextOfflineSeq } from '@/src/lib/offline/sale-math';
 import { offlineReceiptData } from '@/src/lib/offline/receipt';
@@ -343,12 +344,22 @@ describe('offline till (pos_test)', () => {
     expect(a.ok).toBe(true);
     expect((await getCustomerBalance(customerId)).toFixed(2)).toBe('5000.00');
     expect(await flagsOf(a.saleId!)).toEqual([]);
+    // A bill queued before due dates existed gets the customer's usual 30 days from the bill date
+    const [savedA] = await db.select({ dueDate: sales.dueDate, createdAt: sales.createdAt }).from(sales).where(eq(sales.id, a.saleId!));
+    expect(savedA.dueDate).toBe(defaultDueDate(getColomboDateString(savedA.createdAt), 30));
 
     // A second till also billed them on credit while offline: 10000 owed > 8000
     const b = await syncOfflineSale(credit(2), TEST_OWNER);
     expect(b.ok).toBe(true);
     expect((await getCustomerBalance(customerId)).toFixed(2)).toBe('10000.00');
     expect(await flagsOf(b.saleId!)).toEqual(['over_credit_limit']);
+
+    // The due date the till printed is kept
+    const printed = defaultDueDate(getColomboDateString(new Date()), 10);
+    const c3 = await syncOfflineSale({ ...credit(3), dueDate: printed }, TEST_OWNER);
+    expect(c3.ok).toBe(true);
+    const [savedC] = await db.select({ dueDate: sales.dueDate }).from(sales).where(eq(sales.id, c3.saleId!));
+    expect(savedC.dueDate).toBe(printed);
   });
 
   it('flags a billed price that differs from the current level price, and a switched-off part', async () => {

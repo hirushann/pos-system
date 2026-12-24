@@ -1,13 +1,23 @@
 import { db } from '@/src/db';
 import { customers, customerPayments, saleReturns, sales } from '@/src/db/schema';
 import { user as userTable } from '@/src/db/auth-schema';
-import { and, asc, desc, eq, like, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import { z } from 'zod';
 import { mapDatabaseError } from '@/src/lib/db-errors';
 import { looksLikePhone, phoneKey } from '@/src/lib/phone';
 import { PRICE_LEVELS, type PriceLevel } from '@/src/lib/price-levels';
 import type { User } from '@/src/lib/auth';
+import { getColomboDateString } from '@/src/lib/dates';
+import {
+  DEFAULT_CREDIT_DAYS,
+  MAX_CREDIT_DAYS,
+  openBills,
+  summarizeCreditDue,
+  type CreditBill,
+  type CreditDueSummary,
+  type OpenBill,
+} from '@/src/lib/credit-due';
 
 /*
  * Customers (garages, wholesale buyers, regulars), their price level and what they owe.
@@ -49,6 +59,18 @@ export const customerSchema = z.object({
     .nullish()
     .refine((v) => !v || moneyText.test(v), 'Credit limit must be a number such as 50000')
     .transform((v) => (v ? new Decimal(v).toFixed(2) : null)),
+  /** Days a credit bill may stay unpaid. Empty = the usual 30. */
+  creditDays: z
+    .union([z.number(), z.string().trim()])
+    .nullish()
+    .transform((v) => (v === '' || v === null || v === undefined ? DEFAULT_CREDIT_DAYS : Number(v)))
+    .pipe(
+      z
+        .number({ error: 'Days to pay must be a number' })
+        .int('Days to pay must be a whole number of days')
+        .min(0, 'Days to pay cannot be below 0')
+        .max(MAX_CREDIT_DAYS, `Days to pay can be at most ${MAX_CREDIT_DAYS}`),
+    ),
   address: optionalText(255),
   notes: optionalText(2000),
   isActive: z.boolean().default(true),
@@ -169,7 +191,9 @@ export async function createCustomerOp(input: unknown, actor: Actor): Promise<Op
   if (twin) return phoneTaken(twin.name);
   // Price level and credit are the owner's call; a cashier can still add a walk-in to the list.
   const values =
-    actor.role === 'owner' ? data : { ...data, priceLevel: 'retail' as const, creditLimit: '0.00', isActive: true };
+    actor.role === 'owner'
+      ? data
+      : { ...data, priceLevel: 'retail' as const, creditLimit: '0.00', creditDays: DEFAULT_CREDIT_DAYS, isActive: true };
   try {
     const [{ id }] = await db
       .insert(customers)
@@ -280,6 +304,8 @@ export interface CustomerListItem {
   phone: string | null;
   priceLevel: PriceLevel;
   creditLimit: string | null;
+  /** Days a credit bill may stay unpaid. */
+  creditDays: number;
   isActive: boolean;
   balance: string;
 }
@@ -295,6 +321,7 @@ export async function listCustomers(
       phone: customers.phone,
       priceLevel: customers.priceLevel,
       creditLimit: customers.creditLimit,
+      creditDays: customers.creditDays,
       isActive: customers.isActive,
       balance: balanceSql,
     })
@@ -337,6 +364,8 @@ export interface LedgerEntry {
   bounced?: boolean;
   /** Who recorded a payment. */
   by?: string | null;
+  /** Credit sales: when it should be paid by. */
+  dueDate?: string | null;
 }
 
 export async function getCustomerDetail(customerId: number) {
@@ -356,6 +385,7 @@ export async function getCustomerDetail(customerId: number) {
         paymentMethod: sales.paymentMethod,
         status: sales.status,
         chequeStatus: sales.chequeStatus,
+        dueDate: sales.dueDate,
       })
       .from(sales)
       .where(eq(sales.customerId, customerId))
@@ -391,6 +421,8 @@ export async function getCustomerDetail(customerId: number) {
       .limit(500),
     getCustomerBalance(customerId),
   ]);
+  const today = getColomboDateString(new Date());
+  const unpaid = (await loadOpenBills(today, customerId)).get(customerId) ?? [];
 
   const ledger: LedgerEntry[] = [
     ...saleRows.map((s) => ({
@@ -402,6 +434,7 @@ export async function getCustomerDetail(customerId: number) {
       method: s.paymentMethod,
       voided: s.status === 'voided',
       bounced: s.paymentMethod === 'cheque' && s.chequeStatus === 'bounced',
+      dueDate: s.dueDate,
     })),
     ...paymentRows.map((p) => ({
       kind: 'payment' as const,
@@ -428,7 +461,104 @@ export async function getCustomerDetail(customerId: number) {
     customer: { ...customer, priceLevel: customer.priceLevel as PriceLevel },
     balance: balance.toFixed(2),
     ledger,
+    openBills: unpaid,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Due dates: which credit bills are still unpaid, and which are overdue
+// ---------------------------------------------------------------------------
+
+/** A sale that adds to what its customer owes: a credit sale, or a cheque sale whose cheque bounced. */
+const owedSaleSql = (alias: string) =>
+  sql.raw(
+    `(${alias}.payment_method = 'credit' OR (${alias}.payment_method = 'cheque' AND ${alias}.cheque_status = 'bounced')) AND ${alias}.status = 'completed'`,
+  );
+
+/**
+ * Each customer's unpaid bills (payments clear their oldest bills first), keyed by customer.
+ * Only customers who owe something have an entry. Pass a customer id to load just that one.
+ */
+export async function loadOpenBills(today: string, customerId?: number): Promise<Map<number, OpenBill[]>> {
+  const forCustomer = customerId ? sql`AND s.customer_id = ${customerId}` : sql``;
+  type BillRow = {
+    id: number;
+    receipt_number: string;
+    customer_id: number;
+    created_at: Date | string;
+    due_date: Date | string | null;
+    total: string;
+    returned: string;
+  };
+  type CreditRow = { customer_id: number; credits: string };
+  // mysql2 answers a raw query with [rows, fields]
+  const rowsOf = async <T,>(statement: ReturnType<typeof sql>) =>
+    ((await db.execute(statement)) as unknown as [T[], unknown])[0];
+
+  const [billRows, creditRows] = await Promise.all([
+    rowsOf<BillRow>(sql`
+      SELECT s.id, s.receipt_number, s.customer_id, s.created_at, s.due_date, s.total,
+        (SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
+          WHERE r.sale_id = s.id AND r.refund_method = 'credit') AS returned
+      FROM ${sales} s
+      WHERE s.customer_id IS NOT NULL AND ${owedSaleSql('s')} ${forCustomer}
+    `),
+    rowsOf<CreditRow>(sql`
+      SELECT c.customer_id, SUM(c.amount) AS credits FROM (
+        SELECT p.customer_id, p.amount FROM ${customerPayments} p
+        ${customerId ? sql`WHERE p.customer_id = ${customerId}` : sql``}
+        UNION ALL
+        SELECT s.customer_id, r.refund_amount FROM ${saleReturns} r
+        INNER JOIN ${sales} s ON s.id = r.sale_id
+        WHERE r.refund_method = 'credit' AND s.status = 'completed' AND s.customer_id IS NOT NULL
+          AND NOT (${owedSaleSql('s')}) ${forCustomer}
+      ) c
+      GROUP BY c.customer_id
+    `),
+  ]);
+
+  const ymd = (v: Date | string) =>
+    v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+
+  const credits = new Map<number, string>();
+  for (const r of creditRows) {
+    credits.set(Number(r.customer_id), String(r.credits ?? '0'));
+  }
+  const byCustomer = new Map<number, CreditBill[]>();
+  for (const r of billRows) {
+    const createdAt = r.created_at instanceof Date ? r.created_at : new Date(`${String(r.created_at).replace(' ', 'T')}Z`);
+    const list = byCustomer.get(Number(r.customer_id)) ?? [];
+    list.push({
+      saleId: Number(r.id),
+      receiptNumber: r.receipt_number,
+      billDate: getColomboDateString(createdAt),
+      dueDate: r.due_date === null ? null : ymd(r.due_date),
+      total: String(r.total),
+      returnedToCredit: String(r.returned ?? '0'),
+    });
+    byCustomer.set(Number(r.customer_id), list);
+  }
+
+  const result = new Map<number, OpenBill[]>();
+  for (const [id, bills] of byCustomer) {
+    const open = openBills(bills, credits.get(id) ?? '0', today);
+    if (open.length > 0) result.set(id, open);
+  }
+  return result;
+}
+
+/** Customer credit for the dashboard: what is owed, overdue and due within a week. */
+export async function getCreditDueSummary(today = getColomboDateString(new Date())): Promise<CreditDueSummary> {
+  const open = await loadOpenBills(today);
+  if (open.size === 0) return summarizeCreditDue([], today);
+  const people = await db
+    .select({ id: customers.id, name: customers.name, phone: customers.phone })
+    .from(customers)
+    .where(inArray(customers.id, [...open.keys()]));
+  return summarizeCreditDue(
+    people.map((p) => ({ customerId: p.id, name: p.name, phone: p.phone, bills: open.get(p.id) ?? [] })),
+    today,
+  );
 }
 
 /** Total owed to the shop across all customers (for the dashboard). */

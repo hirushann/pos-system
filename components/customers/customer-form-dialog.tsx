@@ -26,6 +26,8 @@ export interface CustomerFormValues {
   phone: string;
   priceLevel: PriceLevel;
   creditLimit: string;
+  /** Days a credit bill may stay unpaid. */
+  creditDays: string;
   address: string;
   notes: string;
   isActive: boolean;
@@ -36,6 +38,7 @@ const EMPTY: CustomerFormValues = {
   phone: '',
   priceLevel: 'retail',
   creditLimit: '0',
+  creditDays: '30',
   address: '',
   notes: '',
   isActive: true,
@@ -122,6 +125,20 @@ export function CustomerFormDialog({
                 />
                 <p className="text-[11px] text-muted-foreground">0 = cash only. Leave empty for no limit.</p>
                 {errors.creditLimit && <p className="text-xs text-destructive">{errors.creditLimit}</p>}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="c-days">Days to pay</Label>
+                <Input
+                  id="c-days"
+                  inputMode="numeric"
+                  value={form.creditDays}
+                  onChange={(e) => set('creditDays', e.target.value)}
+                  placeholder="30"
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Credit bills are due this many days after the bill. The cashier can change it on a bill.
+                </p>
+                {errors.creditDays && <p className="text-xs text-destructive">{errors.creditDays}</p>}
               </div>
             </div>
           ) : (

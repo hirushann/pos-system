@@ -20,6 +20,8 @@ export interface PickedCustomer {
   phone: string | null;
   priceLevel: PriceLevel;
   creditLimit: string | null;
+  /** Days a credit bill may stay unpaid (an older offline copy may not have it). */
+  creditDays?: number;
   balance: string;
 }
 

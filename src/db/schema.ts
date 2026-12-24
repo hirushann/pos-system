@@ -232,6 +232,8 @@ export const sales = mysqlTable(
     chequeDate: date('cheque_date', { mode: 'string' }),
     /** pending | cleared | bounced; only set for cheque sales. */
     chequeStatus: varchar('cheque_status', { length: 16 }),
+    /** Credit sales: the date the customer should have paid by (Colombo date). */
+    dueDate: date('due_date', { mode: 'string' }),
     customerName: varchar('customer_name', { length: 255 }),
     customerPhone: varchar('customer_phone', { length: 255 }),
     vehicleNo: varchar('vehicle_no', { length: 255 }),
@@ -250,6 +252,8 @@ export const sales = mysqlTable(
     index('sales_till_id_idx').on(t.tillId),
     check('sales_price_level_check', sql`${t.priceLevel} IN ('retail', 'garage', 'wholesale')`),
     check('sales_credit_customer_check', sql`${t.paymentMethod} <> 'credit' OR ${t.customerId} IS NOT NULL`),
+    check('sales_due_date_check', sql`${t.paymentMethod} = 'credit' OR ${t.dueDate} IS NULL`),
+    index('sales_due_date_idx').on(t.dueDate),
     index('sales_customer_id_idx').on(t.customerId),
     check('sales_status_check', sql`${t.status} IN ('completed', 'voided')`),
     check(
@@ -484,6 +488,8 @@ export const customers = mysqlTable(
     priceLevel: varchar('price_level', { length: 16 }).notNull().default('retail'),
     /** Most this customer may owe. NULL = no limit; 0 = no credit allowed. */
     creditLimit: decimal('credit_limit', { precision: 12, scale: 2 }),
+    /** Days a credit bill may stay unpaid: fills in each credit bill's due date. */
+    creditDays: int('credit_days').notNull().default(30),
     address: varchar('address', { length: 255 }),
     notes: text('notes'),
     isActive: boolean('is_active').notNull().default(true),
@@ -496,6 +502,7 @@ export const customers = mysqlTable(
   (t) => [
     check('customers_price_level_check', sql`${t.priceLevel} IN ('retail', 'garage', 'wholesale')`),
     check('customers_credit_limit_check', sql`${t.creditLimit} IS NULL OR ${t.creditLimit} >= 0`),
+    check('customers_credit_days_check', sql`${t.creditDays} BETWEEN 0 AND 365`),
     index('customers_name_idx').on(t.name),
     index('customers_phone_idx').on(t.phone),
   ],

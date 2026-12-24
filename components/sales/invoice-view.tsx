@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Printer, ArrowLeft, Type } from 'lucide-react';
 import { formatAmount } from '@/src/lib/money';
 import { formatColomboDate, formatColomboTime } from '@/src/lib/dates';
+import { formatDueDate } from '@/src/lib/credit-due';
 import type { SaleDetail } from '@/src/data/sales';
 import type { ShopProfile } from '@/src/data/shop';
 import { paginateItems } from '@/src/lib/invoice-pagination';
@@ -573,6 +574,12 @@ export function InvoiceView({
                                   <>
                                     {'   '}
                                     Balance due: Rs. {formatAmount(sale.customerBalanceAfter)}
+                                  </>
+                                )}
+                                {sale.dueDate && (
+                                  <>
+                                    {'   '}
+                                    Pay by: {formatDueDate(sale.dueDate)}
                                   </>
                                 )}
                               </p>

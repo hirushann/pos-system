@@ -50,6 +50,7 @@ function makeSale(itemCount: number, overrides: Partial<SaleDetail> = {}): SaleD
     customerId: null,
     priceLevel: 'retail',
     customerBalanceAfter: null,
+    dueDate: null,
     voidedAt: null,
     voidedById: null,
     voidedByName: null,

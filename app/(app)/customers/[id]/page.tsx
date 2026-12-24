@@ -18,6 +18,7 @@ export default async function CustomerPage({ params }: { params: Promise<{ id: s
       customer={detail.customer}
       balance={detail.balance}
       ledger={detail.ledger}
+      openBills={detail.openBills}
       isOwner={ctx.user.role === 'owner'}
     />
   );

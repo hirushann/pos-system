@@ -23,6 +23,7 @@ import { priceForLevel, type PriceLevel } from '@/src/lib/price-levels';
 import { getCustomerBalance, getCustomerBalanceAfterSale } from '@/src/lib/customer-ops';
 import { requireUser, assertOwner } from '@/src/lib/auth-guards';
 import { getColomboDateString } from '@/src/lib/dates';
+import { defaultDueDate, dueDateProblem } from '@/src/lib/credit-due';
 import { searchCheckoutParts, type CheckoutPartItem } from '@/src/data/checkout';
 import { and, eq, sql, inArray, asc } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
@@ -68,6 +69,8 @@ const completeSaleInputSchema = z.object({
     .optional()
     .nullable()
     .or(z.literal('')),
+  /** Credit sales: when the customer should pay by (YYYY-MM-DD). Empty = from their days to pay. */
+  dueDate: z.string().trim().optional().nullable(),
   discountType: z.enum(['none', 'amount', 'percent']).default('none'),
   discountValue: z.string().trim().default('0'),
   customerName: z.string().trim().max(100).optional().nullable(),
@@ -100,6 +103,8 @@ export interface CompleteSaleResultData {
   customerName: string | null;
   /** What the customer owes after this sale (credit sales only). */
   customerBalance: string | null;
+  /** Credit sales: when it should be paid by. */
+  dueDate: string | null;
   /** True when this cart had already been recorded (the earlier request's answer was lost). */
   alreadyRecorded?: boolean;
 }
@@ -123,6 +128,7 @@ async function findSaleByClientId(
       priceLevel: sales.priceLevel,
       customerName: sales.customerName,
       customerId: sales.customerId,
+      dueDate: sales.dueDate,
     })
     .from(sales)
     .where(and(eq(sales.clientSaleId, clientSaleId), eq(sales.cashierId, cashierId)));
@@ -388,6 +394,14 @@ export async function executeCompleteSale(
 
       // 6. Generate gap-free receipt number for current year in Asia/Colombo
       const colomboDateStr = getColomboDateString(new Date());
+
+      // 5c. Credit: when it should be paid by (the cashier's date, or the customer's days to pay)
+      let dueDate: string | null = null;
+      if (input.paymentMethod === 'credit') {
+        dueDate = input.dueDate || defaultDueDate(colomboDateStr, customer.creditDays);
+        const problem = dueDateProblem(dueDate, colomboDateStr);
+        if (problem) throw new Error(problem);
+      }
       const currentYear = parseInt(colomboDateStr.split('-')[0], 10);
 
       // Atomic upsert: the row lock taken here is held until commit, so the
@@ -425,6 +439,7 @@ export async function executeCompleteSale(
           chequeBank: input.paymentMethod === 'cheque' ? input.chequeBank?.trim() || null : null,
           chequeDate: input.paymentMethod === 'cheque' ? input.chequeDate || null : null,
           chequeStatus: input.paymentMethod === 'cheque' ? 'pending' : null,
+          dueDate,
           customerName: input.customerName || customer?.name || null,
           customerPhone: input.customerPhone || customer?.phone || null,
           vehicleNo: input.vehicleNo || null,
@@ -481,6 +496,7 @@ export async function executeCompleteSale(
         priceLevel,
         customerName: input.customerName || customer?.name || null,
         customerBalance,
+        dueDate,
       };
     });
 
@@ -534,6 +550,8 @@ export interface ReceiptData {
     priceLevel: PriceLevel;
     /** Credit sales: what the customer owed right after this sale. */
     customerBalanceAfter: string | null;
+    /** Credit sales: when it should be paid by (YYYY-MM-DD). */
+    dueDate: string | null;
   };
   cashierName: string;
   items: Array<{
@@ -579,6 +597,7 @@ export async function executeGetSaleReceiptData(saleId: number): Promise<Receipt
       cashierId: sales.cashierId,
       customerId: sales.customerId,
       priceLevel: sales.priceLevel,
+      dueDate: sales.dueDate,
       registeredName: customers.name,
       registeredPhone: customers.phone,
     })
@@ -643,6 +662,7 @@ export async function executeGetSaleReceiptData(saleId: number): Promise<Receipt
         sale.paymentMethod === 'credit' && sale.customerId !== null
           ? await getCustomerBalanceAfterSale(sale.customerId, sale.id, sale.createdAt)
           : null,
+      dueDate: sale.paymentMethod === 'credit' ? sale.dueDate : null,
     },
     cashierName: cashierRow?.name || 'Cashier',
     items,

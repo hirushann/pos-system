@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
+import { formatDueDate } from '@/src/lib/credit-due';
 import { VoidSaleDialog } from './void-sale-dialog';
 import { DeleteSaleDialog } from './delete-sale-dialog';
 import { SaleChequeInfo } from './sale-cheque-info';
@@ -247,6 +248,11 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
             )}
           </div>
           <SaleChequeInfo sale={sale} isOwner={isOwner} />
+          {sale.dueDate && (
+            <p className="text-xs text-muted-foreground">
+              Pay by <span className="font-semibold text-foreground">{formatDueDate(sale.dueDate)}</span>
+            </p>
+          )}
         </div>
       </div>
 

@@ -27,6 +27,8 @@ import { lookupLocalBarcode, searchLocalParts, type LocalSearchParams } from '@/
 import { computeOfflineSale } from '@/src/lib/offline/sale-math';
 import { offlineReceiptData } from '@/src/lib/offline/receipt';
 import { DEFAULT_INVOICE_TEMPLATE, type InvoiceTemplate } from '@/src/lib/invoice-template';
+import { defaultDueDate } from '@/src/lib/credit-due';
+import { getColomboDateString } from '@/src/lib/dates';
 
 type Payment = {
   method: 'cash' | 'card' | 'cheque' | 'credit';
@@ -34,6 +36,7 @@ type Payment = {
   chequeNumber?: string;
   chequeBank?: string;
   chequeDate?: string;
+  dueDate?: string;
 };
 
 type BarcodeLookup = {
@@ -609,6 +612,10 @@ export function CheckoutTerminal({
       discount: math.discount,
       total: math.total,
       customerBalanceAfter: math.customerBalanceAfter,
+      dueDate:
+        payment.method === 'credit'
+          ? payment.dueDate || defaultDueDate(getColomboDateString(new Date()), customer?.creditDays)
+          : null,
       items: math.items,
     }));
 
@@ -627,6 +634,7 @@ export function CheckoutTerminal({
       priceLevel: sale.priceLevel,
       customerName: sale.customerName,
       customerBalance: sale.customerBalanceAfter,
+      dueDate: sale.dueDate ?? null,
       offline: true,
     });
     setIsSuccessOpen(true);
@@ -681,6 +689,7 @@ export function CheckoutTerminal({
         chequeNumber: payment.chequeNumber,
         chequeBank: payment.chequeBank,
         chequeDate: payment.chequeDate,
+        dueDate: payment.method === 'credit' ? payment.dueDate : undefined,
         discountType: discount.type,
         discountValue: discount.value,
         customerName: customerInfo.name.trim() || undefined,

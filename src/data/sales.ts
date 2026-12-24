@@ -101,6 +101,8 @@ export interface SaleDetail {
   priceLevel: string;
   /** Credit sales: what the customer owed right after this sale (for the printed bill). */
   customerBalanceAfter: string | null;
+  /** Credit sales: when it should be paid by (YYYY-MM-DD). */
+  dueDate: string | null;
   voidedAt: Date | null;
   voidedById: string | null;
   voidedByName: string | null;
@@ -363,6 +365,7 @@ export async function getSaleDetail(
       chequeBank: sales.chequeBank,
       chequeDate: sales.chequeDate,
       chequeStatus: sales.chequeStatus,
+      dueDate: sales.dueDate,
       customerName: sales.customerName,
       customerPhone: sales.customerPhone,
       vehicleNo: sales.vehicleNo,
@@ -452,6 +455,7 @@ export async function getSaleDetail(
       saleRow.paymentMethod === 'credit' && saleRow.customerId !== null
         ? await getCustomerBalanceAfterSale(saleRow.customerId, saleRow.id, saleRow.createdAt)
         : null,
+    dueDate: saleRow.paymentMethod === 'credit' ? saleRow.dueDate : null,
     voidedAt: saleRow.voidedAt,
     voidedById: saleRow.voidedBy,
     voidedByName,

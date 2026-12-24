@@ -34,6 +34,8 @@ export interface SnapshotCustomer {
   priceLevel: PriceLevel;
   /** null = no limit; '0.00' = no credit allowed. */
   creditLimit: string | null;
+  /** Days a credit bill may stay unpaid (older copies of the till data don't have it). */
+  creditDays?: number;
   /** What they owed when the copy was taken. */
   balance: string;
 }
@@ -118,6 +120,8 @@ export interface OfflineSale {
   total: string;
   /** Credit sales: what the customer owed right after this bill, as the till worked it out. */
   customerBalanceAfter: string | null;
+  /** Credit sales: when it should be paid by (YYYY-MM-DD). Bills queued before due dates existed have none. */
+  dueDate?: string | null;
   items: OfflineSaleItem[];
 }
 

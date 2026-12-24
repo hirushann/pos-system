@@ -21,10 +21,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { formatAmount, formatLKR } from '@/src/lib/money';
-import { formatColomboTimestamp } from '@/src/lib/dates';
+import { formatColomboTimestamp, getColomboDateString } from '@/src/lib/dates';
 import { PRICE_LEVEL_LABELS, type PriceLevel } from '@/src/lib/price-levels';
 import { deleteCustomerPayment, recordCustomerPayment } from '@/src/actions/customers';
 import type { LedgerEntry } from '@/src/lib/customer-ops';
+import { daysBetween, formatDueDate, type OpenBill } from '@/src/lib/credit-due';
 import { CustomerFormDialog } from './customer-form-dialog';
 
 const METHOD_LABEL: Record<string, string> = {
@@ -42,13 +43,32 @@ export interface CustomerDetailProps {
     phone: string | null;
     priceLevel: PriceLevel;
     creditLimit: string | null;
+    creditDays: number;
     address: string | null;
     notes: string | null;
     isActive: boolean;
   };
   balance: string;
   ledger: LedgerEntry[];
+  /** Credit bills not fully paid yet, oldest first (payments clear the oldest first). */
+  openBills: OpenBill[];
   isOwner: boolean;
+}
+
+function DueBadge({ bill }: { bill: OpenBill }) {
+  if (bill.overdue) {
+    return (
+      <Badge variant="destructive" className="text-[10px]">
+        {bill.daysLate} day{bill.daysLate === 1 ? '' : 's'} late
+      </Badge>
+    );
+  }
+  const days = daysBetween(getColomboDateString(new Date()), bill.dueDate);
+  return (
+    <Badge variant="outline" className={days <= 7 ? 'border-amber-500/50 text-[10px] text-amber-700 dark:text-amber-400' : 'text-[10px]'}>
+      {days <= 0 ? 'Due today' : `Due in ${days} day${days === 1 ? '' : 's'}`}
+    </Badge>
+  );
 }
 
 function PaymentDialog({
@@ -134,11 +154,14 @@ function PaymentDialog({
   );
 }
 
-export function CustomerDetailView({ customer, balance, ledger, isOwner }: CustomerDetailProps) {
+export function CustomerDetailView({ customer, balance, ledger, openBills, isOwner }: CustomerDetailProps) {
   const router = useRouter();
   const [editing, setEditing] = React.useState(false);
   const [paying, setPaying] = React.useState(false);
   const owes = new Decimal(balance);
+  const overdueBills = openBills.filter((b) => b.overdue);
+  const overdue = overdueBills.reduce((sum, b) => sum.plus(b.unpaid), new Decimal(0));
+  const mostLate = overdueBills.reduce((m, b) => Math.max(m, b.daysLate), 0);
 
   const removePayment = async (id: number) => {
     if (!confirm('Delete this payment? What the customer owes goes back up.')) return;
@@ -179,7 +202,7 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-xl border bg-card p-4">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Owes now</p>
           <p className={`mt-2 font-mono text-2xl font-bold ${owes.greaterThan(0) ? 'text-amber-600 dark:text-amber-400' : ''}`}>
@@ -187,12 +210,57 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
           </p>
         </div>
         <div className="rounded-xl border bg-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Overdue</p>
+          <p className={`mt-2 font-mono text-2xl font-bold ${overdue.greaterThan(0) ? 'text-red-600 dark:text-red-400' : ''}`}>
+            {formatLKR(overdue)}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {overdueBills.length === 0
+              ? 'Nothing past its pay-by date'
+              : `${overdueBills.length} bill${overdueBills.length === 1 ? '' : 's'}, up to ${mostLate} day${mostLate === 1 ? '' : 's'} late`}
+          </p>
+        </div>
+        <div className="rounded-xl border bg-card p-4">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Credit limit</p>
           <p className="mt-2 font-mono text-2xl font-bold">
             {customer.creditLimit === null ? 'No limit' : new Decimal(customer.creditLimit).isZero() ? 'Cash only' : formatLKR(customer.creditLimit)}
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">Pays within {customer.creditDays} day{customer.creditDays === 1 ? '' : 's'}</p>
         </div>
       </div>
+
+      {openBills.length > 0 && (
+        <div className="space-y-2">
+          <h2 className="text-sm font-semibold">Unpaid bills</h2>
+          <div className="overflow-x-auto rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/40 text-xs">
+                  <TableHead>Bill</TableHead>
+                  <TableHead>Billed</TableHead>
+                  <TableHead>Pay by</TableHead>
+                  <TableHead className="text-right">Still unpaid</TableHead>
+                  <TableHead className="w-28"><span className="sr-only">Status</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="text-xs">
+                {openBills.map((b) => (
+                  <TableRow key={b.saleId}>
+                    <TableCell className="font-mono">
+                      <Link href={`/sales/${b.saleId}`} className="text-primary hover:underline">{b.receiptNumber}</Link>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{formatDueDate(b.billDate)}</TableCell>
+                    <TableCell className="whitespace-nowrap font-medium">{formatDueDate(b.dueDate)}</TableCell>
+                    <TableCell className="text-right font-mono font-semibold">{formatAmount(b.unpaid)}</TableCell>
+                    <TableCell><DueBadge bill={b} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <p className="text-xs text-muted-foreground">Payments are taken off the oldest bills first.</p>
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-lg border">
         <Table>
@@ -218,6 +286,9 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
                   {l.kind === 'sale' ? (
                     <>
                       {l.method === 'credit' ? 'Sale on credit' : `Sale (${METHOD_LABEL[l.method] ?? l.method})`}
+                      {l.method === 'credit' && l.dueDate && !l.voided && (
+                        <span className="text-muted-foreground"> · pay by {formatDueDate(l.dueDate)}</span>
+                      )}
                       {l.voided && <Badge variant="destructive" className="ml-1.5 text-[10px]">Voided</Badge>}
                       {l.bounced && !l.voided && (
                         <Badge variant="destructive" className="ml-1.5 text-[10px]">Cheque bounced: owed</Badge>
@@ -271,6 +342,7 @@ export function CustomerDetailView({ customer, balance, ledger, isOwner }: Custo
             phone: customer.phone ?? '',
             priceLevel: customer.priceLevel,
             creditLimit: customer.creditLimit ?? '',
+            creditDays: String(customer.creditDays),
             address: customer.address ?? '',
             notes: customer.notes ?? '',
             isActive: customer.isActive,

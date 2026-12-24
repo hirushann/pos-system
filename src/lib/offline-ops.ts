@@ -34,6 +34,7 @@ import { DEFAULT_SHOP } from '@/src/lib/shop-defaults';
 import { priceForLevel, type PriceLevel } from '@/src/lib/price-levels';
 import { OFFLINE_RECEIPT_PATTERN } from '@/src/lib/offline/sale-math';
 import { getColomboDateString } from '@/src/lib/dates';
+import { defaultDueDate, dueDateProblem } from '@/src/lib/credit-due';
 import type { OfflineSnapshot, SnapshotProduct, SyncResult } from '@/src/lib/offline/types';
 
 type Actor = { id: string; name?: string | null; role?: string | null };
@@ -154,6 +155,7 @@ export async function buildOfflineSnapshot(actor: Actor & { name: string }, till
       phone: customers.phone,
       priceLevel: customers.priceLevel,
       creditLimit: customers.creditLimit,
+      creditDays: customers.creditDays,
       balance: balanceSql,
     })
     .from(customers)
@@ -198,6 +200,7 @@ export async function buildOfflineSnapshot(actor: Actor & { name: string }, till
       phone: c.phone,
       priceLevel: c.priceLevel as PriceLevel,
       creditLimit: c.creditLimit,
+      creditDays: c.creditDays,
       balance: new Decimal(c.balance ?? 0).toFixed(2),
     })),
   };
@@ -234,6 +237,7 @@ export const offlineSaleSchema = z.object({
   discount: money,
   total: money,
   customerBalanceAfter: z.string().nullable().optional(),
+  dueDate: z.string().trim().nullable().optional(),
   items: z
     .array(
       z.object({
@@ -387,6 +391,14 @@ async function recordOfflineSale(raw: unknown, syncedBy: Actor): Promise<SyncRes
 
       const owedBefore = s.paymentMethod === 'credit' && customer ? await getCustomerBalance(customer.id, tx) : null;
 
+      // Credit: the due date the till printed, or (a bill queued before due dates, or one
+      // that makes no sense) the customer's days to pay from the bill date
+      let dueDate: string | null = null;
+      if (s.paymentMethod === 'credit' && customer) {
+        dueDate =
+          s.dueDate && !dueDateProblem(s.dueDate, billDay) ? s.dueDate : defaultDueDate(billDay, customer.creditDays);
+      }
+
       const [inserted] = await tx
         .insert(sales)
         .values({
@@ -404,6 +416,7 @@ async function recordOfflineSale(raw: unknown, syncedBy: Actor): Promise<SyncRes
           chequeBank: s.paymentMethod === 'cheque' ? s.chequeBank : null,
           chequeDate: s.paymentMethod === 'cheque' ? s.chequeDate : null,
           chequeStatus: s.paymentMethod === 'cheque' ? 'pending' : null,
+          dueDate,
           customerName: s.customerName || customer?.name || null,
           customerPhone: s.customerPhone || customer?.phone || null,
           vehicleNo: s.vehicleNo || null,

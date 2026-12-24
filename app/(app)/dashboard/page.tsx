@@ -12,6 +12,7 @@ import {
   Receipt as ReceiptIcon,
   ShoppingCart,
   Truck,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { requireOwner } from '@/src/lib/auth-guards';
@@ -26,6 +27,8 @@ import { getLowStockProducts } from '@/src/data/inventory';
 import { getPaginatedSales } from '@/src/data/sales';
 import { getPayablesSummary } from '@/src/data/suppliers';
 import { countOpenOfflineFlags } from '@/src/lib/offline-ops';
+import { getCreditDueSummary } from '@/src/lib/customer-ops';
+import { DUE_SOON_DAYS, formatDueDate } from '@/src/lib/credit-due';
 import { formatAmount, formatLKR } from '@/src/lib/money';
 import { addDays } from '@/src/lib/supplier-payables';
 import { OverviewCards } from '@/components/reports/overview-cards';
@@ -78,7 +81,7 @@ export default async function DashboardPage() {
   const today = getColomboDateString(new Date());
   const from30 = addDays(today, -29);
 
-  const [metrics, revenue, topParts, lowStock, recentSales, payables, stock, offlineChecks] = await Promise.all([
+  const [metrics, revenue, topParts, lowStock, recentSales, payables, stock, offlineChecks, credit] = await Promise.all([
     getDashboardSummaryMetrics(),
     getLast30DaysRevenue(),
     getTopParts(from30, today),
@@ -87,6 +90,7 @@ export default async function DashboardPage() {
     getPayablesSummary(),
     getStockValuationReport(),
     countOpenOfflineFlags(),
+    getCreditDueSummary(today),
   ]);
 
   const firstName = (user.name || '').split(' ')[0] || 'there';
@@ -95,6 +99,12 @@ export default async function DashboardPage() {
     { label: 'Overdue', value: payables.overdueAmount, sub: `${payables.overdueInvoices} past due`, icon: AlertTriangle, tone: payables.overdueInvoices > 0 ? 'text-red-600 bg-red-500/10' : 'text-muted-foreground bg-muted' },
     { label: 'Due in 7 days', value: payables.dueSoonAmount, sub: `${payables.dueSoonInvoices} invoices`, icon: CalendarClock, tone: 'text-amber-600 bg-amber-500/10' },
     { label: 'Cheques pending', value: payables.pendingChequesAmount, sub: `${payables.pendingChequesCount} not cleared`, icon: Receipt, tone: 'text-violet-600 bg-violet-500/10' },
+  ];
+  const people = (n: number) => `${n} customer${n === 1 ? '' : 's'}`;
+  const creditRows = [
+    { label: 'Total owed', value: credit.owed, sub: people(credit.customersOwing), icon: Users, tone: 'text-blue-600 bg-blue-500/10' },
+    { label: 'Overdue', value: credit.overdue, sub: `${people(credit.overdueCustomers)} past their pay-by date`, icon: AlertTriangle, tone: credit.overdueCustomers > 0 ? 'text-red-600 bg-red-500/10' : 'text-muted-foreground bg-muted' },
+    { label: `Due in ${DUE_SOON_DAYS} days`, value: credit.dueSoon, sub: people(credit.dueSoonCustomers), icon: CalendarClock, tone: 'text-amber-600 bg-amber-500/10' },
   ];
 
   return (
@@ -178,6 +188,81 @@ export default async function DashboardPage() {
               </span>
               <span className="font-mono font-semibold">{formatLKR(payables.paidThisMonth)}</span>
             </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* Customer credit: what is owed, overdue and due this week */}
+      <section className="grid gap-6 xl:grid-cols-3">
+        <Card className="shadow-xs">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-base font-semibold">Owed by customers</CardTitle>
+            <Link href="/customers" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+              Customers <ArrowRight className="h-3 w-3" />
+            </Link>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {creditRows.map((r) => {
+              const Icon = r.icon;
+              return (
+                <div key={r.label} className="flex items-center gap-3 rounded-lg border p-3">
+                  <div className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', r.tone)}>
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-muted-foreground">{r.label}</p>
+                    <p className="text-xs text-muted-foreground/80">{r.sub}</p>
+                  </div>
+                  <p className="font-mono text-sm font-bold">{formatLKR(r.value)}</p>
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+
+        <Card className="shadow-xs xl:col-span-2">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-base font-semibold">Credit to collect</CardTitle>
+            <span className="text-xs text-muted-foreground">Overdue first, then due in the next {DUE_SOON_DAYS} days</span>
+          </CardHeader>
+          <CardContent>
+            {credit.customers.length === 0 ? (
+              <Empty text={`No customer credit is overdue or due in the next ${DUE_SOON_DAYS} days.`} />
+            ) : (
+              <ul className="divide-y">
+                {credit.customers.slice(0, 8).map((c) => (
+                  <li key={c.customerId}>
+                    <Link href={`/customers/${c.customerId}`} className="flex items-center justify-between gap-3 py-2.5 text-sm hover:opacity-80">
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{c.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {[c.phone, `owes ${formatLKR(c.owed)} in all`].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        {c.daysLate > 0 ? (
+                          <Badge className="border-0 bg-red-500/15 text-red-700 dark:text-red-400">
+                            {c.daysLate} day{c.daysLate === 1 ? '' : 's'} late
+                          </Badge>
+                        ) : (
+                          <Badge className="border-0 bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                            {c.nextDueDate === today ? 'Due today' : `Due ${c.nextDueDate ? formatDueDate(c.nextDueDate) : ''}`}
+                          </Badge>
+                        )}
+                        <span className="w-28 text-right font-mono text-xs font-semibold">
+                          {formatLKR(c.daysLate > 0 ? c.overdue : c.dueSoon)}
+                        </span>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {credit.customers.length > 8 && (
+              <p className="pt-2 text-xs text-muted-foreground">
+                and {credit.customers.length - 8} more. Open <Link href="/customers" className="text-primary hover:underline">Customers</Link> to see everyone who owes.
+              </p>
+            )}
           </CardContent>
         </Card>
       </section>

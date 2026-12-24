@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Printer, ArrowLeft } from 'lucide-react';
 import { formatAmount } from '@/src/lib/money';
+import { formatDueDate } from '@/src/lib/credit-due';
 import type { ReceiptData } from '@/src/actions/sales';
 import { isPlaceholderLogo, logoUrl } from '@/src/lib/logo';
 import { billUnitLabel } from '@/src/lib/unit';
@@ -264,9 +265,12 @@ export function ReceiptView({
                 </>
               )}
               {isCredit ? (
-                sale.customerBalanceAfter !== null && (
-                  <Row label="Balance Due" value={rs(sale.customerBalanceAfter)} strong />
-                )
+                <>
+                  {sale.customerBalanceAfter !== null && (
+                    <Row label="Balance Due" value={rs(sale.customerBalanceAfter)} strong />
+                  )}
+                  {sale.dueDate && <Row label="Pay By" value={formatDueDate(sale.dueDate)} strong />}
+                </>
               ) : (
                 <Row label="Total Paid" value={rs(sale.total)} />
               )}

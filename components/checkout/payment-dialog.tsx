@@ -16,6 +16,9 @@ import { computeCashPayment } from '@/src/lib/cash-payment';
 import Decimal from 'decimal.js';
 import { Banknote, CreditCard, Landmark, Loader2, ArrowRight, CheckCircle2, AlertCircle, BookUser } from 'lucide-react';
 import type { PickedCustomer } from './customer-picker';
+import { getColomboDateString } from '@/src/lib/dates';
+import { addDays } from '@/src/lib/supplier-payables';
+import { MAX_CREDIT_DAYS, daysBetween, defaultDueDate, dueDateProblem, formatDueDate } from '@/src/lib/credit-due';
 
 type Method = 'cash' | 'card' | 'cheque' | 'credit';
 
@@ -32,6 +35,7 @@ interface PaymentDialogProps {
     chequeNumber?: string;
     chequeBank?: string;
     chequeDate?: string;
+    dueDate?: string;
   }) => Promise<void>;
   isSubmitting: boolean;
   customer: PickedCustomer | null;
@@ -52,6 +56,7 @@ export function PaymentDialog({
   const [chequeNumber, setChequeNumber] = React.useState('');
   const [chequeBank, setChequeBank] = React.useState('');
   const [chequeDate, setChequeDate] = React.useState('');
+  const [dueDate, setDueDate] = React.useState('');
   const [tenderedStr, setTenderedStr] = React.useState('');
   const [validationError, setValidationError] = React.useState<string | null>(null);
 
@@ -65,6 +70,7 @@ export function PaymentDialog({
         setChequeNumber('');
         setChequeBank('');
         setChequeDate('');
+        setDueDate('');
         setTenderedStr(''); // empty on purpose: the cashier types what the customer really handed over
         setValidationError(null);
         tenderedInputRef.current?.focus();
@@ -73,6 +79,12 @@ export function PaymentDialog({
       return () => clearTimeout(timer);
     }
   }, [open, total]);
+
+  // Credit: pay-by date, filled in from the customer's days to pay until the cashier changes it
+  const today = getColomboDateString(new Date());
+  const customerDueDate = defaultDueDate(today, customer?.creditDays);
+  const effectiveDueDate = dueDate || customerDueDate;
+  const dueInDays = /^\d{4}-\d{2}-\d{2}$/.test(effectiveDueDate) ? daysBetween(today, effectiveDueDate) : null;
 
   // Balance to give back (or how much is still missing)
   const paymentState = React.useMemo(() => {
@@ -146,7 +158,12 @@ export function PaymentDialog({
         setValidationError('Choose a registered customer in the cart first.');
         return;
       }
-      await onConfirmSale({ method: 'credit' });
+      const problem = dueDateProblem(effectiveDueDate, today);
+      if (problem) {
+        setValidationError(problem);
+        return;
+      }
+      await onConfirmSale({ method: 'credit', dueDate: effectiveDueDate });
     } else {
       await onConfirmSale({
         method: 'card',
@@ -407,6 +424,55 @@ export function PaymentDialog({
                         This goes over the credit limit, so the sale will be refused.
                       </p>
                     )}
+                </div>
+              ) : null}
+              {customer ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="credit-due-date" className="text-xs font-semibold text-muted-foreground">
+                    Pay by
+                  </Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      id="credit-due-date"
+                      type="date"
+                      value={effectiveDueDate}
+                      min={today}
+                      max={addDays(today, MAX_CREDIT_DAYS)}
+                      onChange={(e) => {
+                        setDueDate(e.target.value);
+                        setValidationError(null);
+                      }}
+                      className="h-10 w-auto"
+                    />
+                    {[7, 14, 30].map((d) => (
+                      <Button
+                        key={d}
+                        type="button"
+                        variant={effectiveDueDate === addDays(today, d) ? 'secondary' : 'outline'}
+                        size="sm"
+                        className="h-8 px-2.5 text-xs"
+                        onClick={() => {
+                          setDueDate(addDays(today, d));
+                          setValidationError(null);
+                        }}
+                      >
+                        {d} days
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {dueInDays === null || dueInDays < 0
+                      ? 'Pick the date the customer will pay by.'
+                      : `${dueInDays === 0 ? 'Today' : `In ${dueInDays} day${dueInDays === 1 ? '' : 's'}`}, ${formatDueDate(effectiveDueDate)}. Printed on the bill.`}
+                    {effectiveDueDate !== customerDueDate && (
+                      <>
+                        {' '}
+                        <button type="button" className="text-primary underline-offset-2 hover:underline" onClick={() => setDueDate('')}>
+                          Use {customer.name}&apos;s usual {customer.creditDays ?? 30} days
+                        </button>
+                      </>
+                    )}
+                  </p>
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">

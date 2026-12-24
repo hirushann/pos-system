@@ -21,6 +21,7 @@ export function offlineReceiptData(sale: OfflineSale, shop: OfflineSnapshot['sho
       vehicleNo: sale.vehicleNo,
       priceLevel: sale.priceLevel,
       customerBalanceAfter: sale.customerBalanceAfter,
+      dueDate: sale.paymentMethod === 'credit' ? sale.dueDate ?? null : null,
     },
     cashierName: sale.cashierName,
     items: sale.items.map((it, i) => ({

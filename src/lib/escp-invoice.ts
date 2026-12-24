@@ -1,5 +1,6 @@
 import { formatAmount } from '@/src/lib/money';
 import { formatColomboDate, formatColomboTime } from '@/src/lib/dates';
+import { formatDueDate } from '@/src/lib/credit-due';
 import type { SaleDetail } from '@/src/data/sales';
 import type { ShopProfile } from '@/src/data/shop';
 
@@ -244,6 +245,9 @@ function buildTrailer(sale: SaleDetail, shop: ShopProfile, cols: number): Line[]
   ];
   if (sale.paymentMethod === 'Credit' && sale.customerBalanceAfter != null) {
     left.push(`Balance due: Rs. ${formatAmount(sale.customerBalanceAfter)}`);
+  }
+  if (sale.paymentMethod === 'Credit' && sale.dueDate) {
+    left.push(`Pay by: ${formatDueDate(sale.dueDate)}`);
   }
   if (sale.paymentMethod === 'Cheque' && sale.chequeNumber) {
     left.push(`Cheque No: ${toAscii(sale.chequeNumber)}${sale.chequeBank ? ` (${toAscii(sale.chequeBank)})` : ''}`);
