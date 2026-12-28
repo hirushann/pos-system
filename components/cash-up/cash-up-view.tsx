@@ -16,6 +16,7 @@ import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
 import type { CashUpRecord, CashUpSummary } from '@/src/lib/cash-up-ops';
 import { normaliseMoneyInput } from '@/src/lib/money-input';
+import { OpeningBalanceCard } from '@/components/cash-up/opening-balance';
 
 interface CashUpViewProps {
   summary: CashUpSummary;
@@ -54,7 +55,10 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
   const { figures, closed } = summary;
 
   const [recounting, setRecounting] = React.useState(false);
-  const [openingFloat, setOpeningFloat] = React.useState(closed?.openingFloat ?? summary.suggestedFloat);
+  // The page remounts this view when the opening balance changes, so this starts from the latest
+  const [openingFloat, setOpeningFloat] = React.useState(
+    closed?.openingFloat ?? summary.opening?.openingFloat ?? summary.suggestedFloat,
+  );
   const [countedCash, setCountedCash] = React.useState('');
   const [notes, setNotes] = React.useState(closed?.notes ?? '');
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -74,7 +78,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isOwner && !floatDec) return setError('Enter the opening float, e.g. 5000.');
+    if (isOwner && !floatDec) return setError('Enter the opening balance, e.g. 5000.');
     if (!countedDec) return setError('Enter the cash you counted in the drawer, e.g. 12500.');
     if (
       !isOwner &&
@@ -118,6 +122,13 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
         </div>
       </div>
 
+      <OpeningBalanceCard
+        opening={summary.opening}
+        suggestedFloat={summary.suggestedFloat}
+        dayClosed={!!closed}
+        isOwner={isOwner}
+      />
+
       <div className="grid gap-6 lg:grid-cols-2">
         {figures ? (
         <Card>
@@ -142,10 +153,14 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
               <CardTitle className="text-base">How to count</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
-              <p>Count every note and coin in the drawer, including the opening float, and enter the total.</p>
+              <p>Count every note and coin in the drawer, including the opening balance, and enter the total.</p>
               <p>Leave card slips and cheques out: only cash is counted.</p>
               <p>The owner sees whether the drawer was short or over.</p>
-              <p className="text-xs">Opening float set by the owner: {formatLKR(summary.suggestedFloat)}</p>
+              <p className="text-xs">
+                {summary.opening
+                  ? `Opening balance today: ${formatLKR(summary.opening.openingFloat)}`
+                  : `No opening balance was set today, so the last one is used: ${formatLKR(summary.suggestedFloat)}`}
+              </p>
             </CardContent>
           </Card>
         )}
@@ -164,7 +179,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
                   {isOwner && (
                   <div className="space-y-1.5">
                     <Label htmlFor="opening-float" className="text-xs font-semibold">
-                      Opening float
+                      Opening balance
                     </Label>
                     <Input
                       id="opening-float"
@@ -256,7 +271,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
             <CardContent className="space-y-2">
               {isOwner ? (
                 <>
-                  <Row label="Opening float" value={formatLKR(closed!.openingFloat)} />
+                  <Row label="Opening balance" value={formatLKR(closed!.openingFloat)} />
                   <Row label={`Cash sales (${closed!.cashSalesCount})`} value={formatLKR(closed!.cashSales)} />
                   <Row label="Cash from credit customers" value={formatLKR(closed!.cashReceived)} />
                   <Row label="Cash refunds" value={`-${formatLKR(closed!.cashRefunds)}`} />
@@ -309,7 +324,7 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
                 <TableHeader>
                   <TableRow className="text-xs">
                     <TableHead>Date</TableHead>
-                    <TableHead className="text-right">Float</TableHead>
+                    <TableHead className="text-right">Opening</TableHead>
                     <TableHead className="text-right">Cash sales</TableHead>
                     <TableHead className="text-right">Refunds</TableHead>
                     <TableHead className="text-right">Expected</TableHead>

@@ -14,5 +14,8 @@ export default async function CashUpPage() {
 
   const [summary, history] = await Promise.all([getCashUpSummary(undefined, { blind: !isOwner }), isOwner ? getRecentCashUps() : Promise.resolve([])]);
 
-  return <CashUpView summary={summary} history={history} isOwner={isOwner} />;
+  // Remounted when the opening balance changes, so the owner's count form starts from the new one
+  return (
+    <CashUpView key={summary.opening?.openingFloat ?? 'not-opened'} summary={summary} history={history} isOwner={isOwner} />
+  );
 }

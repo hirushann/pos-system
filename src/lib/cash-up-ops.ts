@@ -3,7 +3,7 @@ import { revalidatePath } from 'next/cache';
 import Decimal from 'decimal.js';
 import { z } from 'zod';
 import { db } from '@/src/db';
-import { cashUps, customerPayments, saleReturns, sales } from '@/src/db/schema';
+import { cashUps, customerPayments, dayOpenings, saleReturns, sales } from '@/src/db/schema';
 import { user } from '@/src/db/auth-schema';
 import { requireUser } from '@/src/lib/auth-guards';
 import { getColomboDateString, getColomboDayRange } from '@/src/lib/dates';
@@ -19,9 +19,12 @@ import { logActivity, rs } from '@/src/lib/activity-log';
  * Voided sales are left out (their money went back). Figures are saved as they were at
  * closing; anything sold afterwards shows up as "since closing" on the page.
  *
+ * The opening float is set at the start of the day (day_openings): whoever opens the shop counts
+ * the cash put in the drawer before the first sale, and only the owner can change it after that.
+ * A day nobody opened closes with the last float used.
+ *
  * The count is blind for cashiers: they enter what is in the drawer without seeing what the
- * system expects (or they could make the count match and pocket the rest), and the opening
- * float is the owner's: a cashier closes with the float the owner last set.
+ * system expects (or they could make the count match and pocket the rest).
  */
 
 type Executor = Pick<typeof db, 'select'>;
@@ -53,14 +56,69 @@ export interface DayCashFigures {
   cashReceived: string;
 }
 
+/** The cash put in the drawer at the start of a day. */
+export interface DayOpening {
+  businessDate: string;
+  openingFloat: string;
+  openedByName: string;
+  openedAt: Date;
+}
+
 export interface CashUpSummary {
   date: string;
+  /** Today's opening float, if the day was opened. */
+  opening: DayOpening | null;
   /** Null for a cashier: the count is blind. */
   figures: DayCashFigures | null;
   /** The saved cash-up for this day, if it was closed. */
   closed: CashUpRecord | null;
-  /** Opening float to suggest: the last cash-up's float. */
+  /** Opening float to suggest when the day was not opened: the last float used. */
   suggestedFloat: string;
+}
+
+/** The opening float for one day, if it was set. */
+export async function getDayOpening(date: string, executor: Executor = db): Promise<DayOpening | null> {
+  const [row] = await executor
+    .select({
+      businessDate: dayOpenings.businessDate,
+      openingFloat: dayOpenings.openingFloat,
+      openedByName: user.name,
+      openedAt: dayOpenings.openedAt,
+    })
+    .from(dayOpenings)
+    .leftJoin(user, eq(user.id, dayOpenings.openedBy))
+    .where(eq(dayOpenings.businessDate, date));
+  return row ? { ...row, openedByName: row.openedByName ?? 'Unknown' } : null;
+}
+
+/** The float most recently used before a day: the later of the last opening and the last cash-up. */
+async function lastFloatBefore(date: string, executor: Executor = db): Promise<string> {
+  const [[opened], [closed]] = await Promise.all([
+    executor
+      .select({ day: dayOpenings.businessDate, float: dayOpenings.openingFloat })
+      .from(dayOpenings)
+      .where(lt(dayOpenings.businessDate, date))
+      .orderBy(desc(dayOpenings.businessDate))
+      .limit(1),
+    executor
+      .select({ day: cashUps.businessDate, float: cashUps.openingFloat })
+      .from(cashUps)
+      .where(lt(cashUps.businessDate, date))
+      .orderBy(desc(cashUps.businessDate))
+      .limit(1),
+  ]);
+  const latest = !opened ? closed : !closed ? opened : closed.day > opened.day ? closed : opened;
+  return latest?.float ?? '0.00';
+}
+
+/** What the checkout needs to ask for the opening float: is today opened or closed yet. */
+export async function getOpeningStatus(date: string = getColomboDateString()) {
+  const [opening, closedRows, suggestedFloat] = await Promise.all([
+    getDayOpening(date),
+    db.select({ id: cashUps.id }).from(cashUps).where(eq(cashUps.businessDate, date)),
+    lastFloatBefore(date),
+  ]);
+  return { date, opening, closed: closedRows.length > 0, suggestedFloat };
 }
 
 /** Live cash, card and cheque totals for one Colombo day. */
@@ -147,23 +205,20 @@ export async function getCashUpSummary(
   date: string = getColomboDateString(),
   opts: { blind?: boolean } = {},
 ): Promise<CashUpSummary> {
-  const [figures, closedRows, lastRows] = await Promise.all([
+  const [figures, closedRows, opening, suggestedFloat] = await Promise.all([
     getDayCashFigures(date),
     db.select(recordColumns).from(cashUps).leftJoin(user, eq(user.id, cashUps.closedBy)).where(eq(cashUps.businessDate, date)),
-    db
-      .select({ openingFloat: cashUps.openingFloat })
-      .from(cashUps)
-      .where(lt(cashUps.businessDate, date))
-      .orderBy(desc(cashUps.businessDate))
-      .limit(1),
+    getDayOpening(date),
+    lastFloatBefore(date),
   ]);
 
   const closed = closedRows[0] ? toRecord(closedRows[0]) : null;
   return {
     date,
+    opening,
     figures: opts.blind ? null : figures,
     closed: closed && opts.blind ? blindRecord(closed) : closed,
-    suggestedFloat: lastRows[0]?.openingFloat ?? '0.00',
+    suggestedFloat,
   };
 }
 
@@ -184,8 +239,98 @@ const moneyInput = (label: string) =>
     .transform(normaliseMoneyInput)
     .pipe(z.string().regex(/^\d{1,10}(\.\d{1,2})?$/, `${label} must be an amount like 5000 or 5000.00`));
 
+const openInputSchema = z.object({
+  openingFloat: moneyInput('Opening balance'),
+});
+
+export type OpenDayInput = z.input<typeof openInputSchema>;
+
+export async function openDay(rawInput: OpenDayInput): Promise<ServerActionResult<DayOpening>> {
+  const { user: currentUser } = await requireUser();
+  return executeOpenDay(rawInput, currentUser);
+}
+
+/**
+ * Sets today's opening float. Anyone can set it once; after that only the owner can change it,
+ * and nobody can once the day is closed (the owner's recount sets it then).
+ */
+async function executeOpenDayUnlogged(
+  rawInput: OpenDayInput,
+  currentUser: { id: string; role?: string | null },
+  date: string = getColomboDateString(),
+): Promise<ServerActionResult<DayOpening> & { previousFloat?: string | null }> {
+  const parsed = openInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message || 'Invalid opening balance' };
+  }
+  const float = new Decimal(parsed.data.openingFloat).toFixed(2);
+
+  let previousFloat: string | null = null;
+  try {
+    await db.transaction(async (tx) => {
+      const [closed] = await tx.select({ id: cashUps.id }).from(cashUps).where(eq(cashUps.businessDate, date));
+      if (closed) {
+        throw new Error(
+          currentUser.role === 'owner'
+            ? 'Today is already closed. Use Recount on the cash-up to change the opening balance.'
+            : 'Today is already closed.',
+        );
+      }
+      const [existing] = await tx
+        .select({ id: dayOpenings.id, openingFloat: dayOpenings.openingFloat })
+        .from(dayOpenings)
+        .where(eq(dayOpenings.businessDate, date))
+        .for('update');
+      if (existing && currentUser.role !== 'owner') {
+        throw new Error('Today’s opening balance is already set. Ask the owner if it needs changing.');
+      }
+      const values = { openingFloat: float, openedBy: currentUser.id, openedAt: new Date() };
+      if (existing) {
+        previousFloat = existing.openingFloat;
+        await tx.update(dayOpenings).set(values).where(eq(dayOpenings.id, existing.id));
+      } else {
+        await tx.insert(dayOpenings).values({ businessDate: date, ...values });
+      }
+    });
+
+    try {
+      revalidatePath('/cash-up');
+      revalidatePath('/checkout');
+    } catch {
+      // Ignored outside Next.js request scope
+    }
+
+    return { success: true, data: (await getDayOpening(date))!, previousFloat };
+  } catch (err: unknown) {
+    // Two tills setting it at the same moment: the unique day refuses the second
+    if (getDbErrorKind(err) === 'unique') {
+      return { success: false, error: 'Today’s opening balance was just set by someone else. Refresh the page.' };
+    }
+    return { success: false, error: err instanceof Error ? err.message : 'Failed to set the opening balance.' };
+  }
+}
+
+// Activity log: recorded once the opening float is saved
+export async function executeOpenDay(
+  ...args: Parameters<typeof executeOpenDayUnlogged>
+): Promise<ServerActionResult<DayOpening>> {
+  const { previousFloat, ...res } = await executeOpenDayUnlogged(...args);
+  if (res.success && res.data) {
+    const o = res.data;
+    await logActivity(args[1], {
+      action: previousFloat ? 'cashup.open_change' : 'cashup.open',
+      area: 'cashup',
+      entityId: o.businessDate,
+      summary: previousFloat
+        ? `Changed the opening balance for ${o.businessDate} from ${rs(previousFloat)} to ${rs(o.openingFloat)}`
+        : `Opened ${o.businessDate} with ${rs(o.openingFloat)} in the drawer`,
+    });
+  }
+  return res;
+}
+
 const closeInputSchema = z.object({
-  /** Owner only; a cashier closes with the float the owner last set. */
+  /** Owner only; anyone else closes with the float set at the start of the day. */
   openingFloat: moneyInput('Opening float').optional().nullable(),
   countedCash: moneyInput('Counted cash'),
   notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional().nullable(),
@@ -224,17 +369,25 @@ async function executeCloseCashUpUnlogged(
       }
 
       const figures = await getDayCashFigures(date, tx);
+      const [opening] = await tx
+        .select({ id: dayOpenings.id, openingFloat: dayOpenings.openingFloat })
+        .from(dayOpenings)
+        .where(eq(dayOpenings.businessDate, date))
+        .for('update');
       let float: Decimal;
       if (currentUser.role === 'owner' && input.openingFloat) {
         float = new Decimal(input.openingFloat);
+        // The owner's float becomes the day's opening float, so the two never disagree
+        if (!opening) {
+          await tx.insert(dayOpenings).values({ businessDate: date, openingFloat: float.toFixed(2), openedBy: currentUser.id });
+        } else if (!float.equals(opening.openingFloat)) {
+          await tx
+            .update(dayOpenings)
+            .set({ openingFloat: float.toFixed(2), openedBy: currentUser.id, openedAt: new Date() })
+            .where(eq(dayOpenings.id, opening.id));
+        }
       } else {
-        const [last] = await tx
-          .select({ openingFloat: cashUps.openingFloat })
-          .from(cashUps)
-          .where(lt(cashUps.businessDate, date))
-          .orderBy(desc(cashUps.businessDate))
-          .limit(1);
-        float = new Decimal(last?.openingFloat ?? 0);
+        float = new Decimal(opening?.openingFloat ?? (await lastFloatBefore(date, tx)));
       }
       const expected = float.plus(figures.cashSales).plus(figures.cashReceived).minus(figures.cashRefunds);
       const counted = new Decimal(input.countedCash);

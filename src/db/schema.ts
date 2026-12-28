@@ -395,6 +395,24 @@ export const cashUps = mysqlTable(
 );
 
 // ---------------------------------------------------------------------------
+// Start of the day: the cash put in the drawer before the first sale
+// ---------------------------------------------------------------------------
+export const dayOpenings = mysqlTable(
+  'day_openings',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().autoincrement(),
+    /** Colombo calendar day being opened. */
+    businessDate: date('business_date', { mode: 'string' }).notNull().unique(),
+    openingFloat: decimal('opening_float', { precision: 12, scale: 2 }).notNull(),
+    openedBy: varchar('opened_by', { length: 255 })
+      .notNull()
+      .references(() => user.id),
+    openedAt: ts('opened_at').notNull().default(nowSql),
+  },
+  (t) => [check('day_openings_opening_float_check', sql`${t.openingFloat} >= 0`)],
+);
+
+// ---------------------------------------------------------------------------
 // Stock Movements (Ledger of all stock changes)
 // ---------------------------------------------------------------------------
 export const stockMovements = mysqlTable(

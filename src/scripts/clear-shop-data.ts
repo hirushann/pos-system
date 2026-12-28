@@ -5,6 +5,7 @@ import { db, closeDb } from '../db';
 import {
   brands,
   cashUps,
+  dayOpenings,
   categories,
   customerPayments,
   customers,
@@ -60,6 +61,7 @@ const TABLES = [
   ['customer payments', customerPayments],
   ['customers', customers],
   ['cash-ups', cashUps],
+  ['day openings', dayOpenings],
   ['stock movements', stockMovements],
   ['stock-take lines', stockTakeItems],
   ['stock-takes', stockTakes],

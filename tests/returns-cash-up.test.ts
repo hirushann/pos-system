@@ -7,7 +7,8 @@ import { sales } from '@/src/db/schema';
 import { setSaleChequeStatusOp } from '@/src/lib/sale-cheque';
 import { createCustomerOp, getCustomerBalance } from '@/src/lib/customer-ops';
 import { executeCreateReturn } from '@/src/lib/returns-ops';
-import { executeCloseCashUp, getCashUpSummary, getDayCashFigures } from '@/src/lib/cash-up-ops';
+import { executeCloseCashUp, executeOpenDay, getCashUpSummary, getDayCashFigures, getDayOpening } from '@/src/lib/cash-up-ops';
+import { activityLog } from '@/src/db/schema';
 import { getColomboDateString } from '@/src/lib/dates';
 import { getDailySalesReport, getSalesByCashier } from '@/src/data/reports';
 import { resetTestDatabase, TEST_CASHIER, TEST_OWNER, type TestSeedData } from './test-helper';
@@ -231,6 +232,62 @@ describe('Customer returns and end-of-day cash-up (pos_test)', () => {
     expect(blind.closed?.expectedCash).toBe('0.00');
     expect(blind.closed?.difference).toBe('0.00');
     expect(blind.suggestedFloat).toBe('0.00');
+  });
+
+  it('start of day: the opening balance is set once, then the cash-up counts from it', async () => {
+    const today = getColomboDateString();
+
+    expect((await executeOpenDay({ openingFloat: 'abc' }, TEST_CASHIER, today)).success).toBe(false);
+
+    const opened = await executeOpenDay({ openingFloat: '3,000' }, TEST_CASHIER, today);
+    expect(opened.success).toBe(true);
+    expect(opened.data?.openingFloat).toBe('3000.00');
+
+    // Only the owner can change it once it is set
+    const cashierAgain = await executeOpenDay({ openingFloat: '1000' }, TEST_CASHIER, today);
+    expect(cashierAgain.success).toBe(false);
+    expect(cashierAgain.error).toMatch(/already set/);
+
+    await sell([{ productId: seed.product1Id, quantity: 2 }]); // 10000 cash
+    const summary = await getCashUpSummary(today);
+    expect(summary.opening?.openingFloat).toBe('3000.00');
+
+    // The cashier's close uses the morning's balance
+    const closed = await executeCloseCashUp({ countedCash: '13000' }, TEST_CASHIER, today);
+    expect(closed.success).toBe(true);
+    expect(closed.data?.openingFloat).toBe('3000.00');
+    expect(closed.data?.expectedCash).toBe('13000.00');
+    expect(closed.data?.difference).toBe('0.00');
+
+    // Once closed it can't be changed from the start-of-day card; the owner's recount sets it
+    const late = await executeOpenDay({ openingFloat: '2000' }, TEST_OWNER, today);
+    expect(late.success).toBe(false);
+    expect(late.error).toMatch(/already closed/);
+
+    const recount = await executeCloseCashUp({ openingFloat: '2500', countedCash: '12500' }, TEST_OWNER, today);
+    expect(recount.data?.expectedCash).toBe('12500.00');
+    expect((await getDayOpening(today))?.openingFloat).toBe('2500.00');
+  });
+
+  it('start of day: the owner can change the balance, it is logged, and the next day suggests it', async () => {
+    const day = '2026-01-05';
+    expect((await executeOpenDay({ openingFloat: '1000' }, TEST_CASHIER, day)).success).toBe(true);
+    const changed = await executeOpenDay({ openingFloat: '1500' }, TEST_OWNER, day);
+    expect(changed.success).toBe(true);
+    expect(changed.data?.openingFloat).toBe('1500.00');
+
+    const log = await db.select().from(activityLog).where(eq(activityLog.entityId, day));
+    expect(log.map((e) => e.action)).toEqual(['cashup.open', 'cashup.open_change']);
+    expect(log[1].summary).toContain('to Rs. 1,500.00');
+
+    const nextDay = await getCashUpSummary('2026-01-06');
+    expect(nextDay.opening).toBeNull();
+    expect(nextDay.suggestedFloat).toBe('1500.00');
+
+    // A day nobody opened closes with the last balance used
+    const closed = await executeCloseCashUp({ countedCash: '1500' }, TEST_CASHIER, '2026-01-06');
+    expect(closed.data?.openingFloat).toBe('1500.00');
+    expect(closed.data?.difference).toBe('0.00');
   });
 
   it('reports are net of refunds on the day of the return', async () => {
