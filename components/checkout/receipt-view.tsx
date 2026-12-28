@@ -129,19 +129,28 @@ export function ReceiptView({
         </div>
       )}
 
-      {/* 80mm thermal bill. Printers lose ~4 mm at each edge, so the content sits inside 72 mm. */}
+      {/* 80mm thermal bill. Printers lose ~4 mm at each edge, so the content sits inside 72 mm.
+          Thermal heads print thin serif strokes and grey faintly, so the bill is a plain sans-serif
+          in pure black, with a hairline stroke to thicken every letter. */}
       <div
         data-thermal-bill
-        className="w-[80mm] bg-white text-black px-[4mm] py-[5mm] text-[12px] leading-snug shadow-md border rounded-sm print:m-0 print:border-none print:shadow-none print:rounded-none print:py-[2mm]"
-        style={{ fontFamily: '"Times New Roman", Times, Georgia, serif', fontVariantNumeric: 'tabular-nums' }}
+        className="w-[80mm] bg-white text-black px-[4mm] py-[5mm] text-[14px] leading-snug shadow-md border rounded-sm print:m-0 print:border-none print:shadow-none print:rounded-none print:py-[2mm]"
+        style={{
+          fontFamily: 'Arial, Helvetica, "Liberation Sans", sans-serif',
+          fontVariantNumeric: 'tabular-nums',
+          color: '#000',
+          WebkitTextStroke: '0.25px #000',
+          printColorAdjust: 'exact',
+          WebkitPrintColorAdjust: 'exact',
+        }}
       >
         {isVoided && (
-          <div className="border-2 border-black p-1 text-center font-bold text-[13px] uppercase tracking-widest mb-2">
+          <div className="border-2 border-black p-1 text-center font-bold text-[15px] uppercase tracking-widest mb-2">
             *** VOIDED ***
           </div>
         )}
         {!isVoided && isReprint && (
-          <div className="border border-dashed border-black p-1 text-center font-bold text-[11px] uppercase tracking-wider mb-2">
+          <div className="border border-dashed border-black p-1 text-center font-bold text-[13px] uppercase tracking-wider mb-2">
             ** REPRINT **
           </div>
         )}
@@ -155,24 +164,27 @@ export function ReceiptView({
               alt=""
               ref={checkLogo}
               onLoad={(e) => checkLogo(e.currentTarget)}
-              className={`mx-auto mb-2 h-12 w-auto max-w-[50mm] object-contain grayscale ${blankLogoSrc === logoSrc ? 'hidden' : ''}`}
+              // Bigger, and pushed towards black and white: a thermal head can only print black dots,
+              // so soft colours and greys come out as a faint speckle
+              style={{ filter: 'grayscale(1) contrast(1.8) brightness(0.9)' }}
+              className={`mx-auto mb-2 h-[22mm] w-auto max-w-[64mm] object-contain ${blankLogoSrc === logoSrc ? 'hidden' : ''}`}
             />
           )}
-          <h1 className="text-[15px] font-bold uppercase tracking-wide leading-tight mb-3">{shop.shopName}</h1>
-          {shop.address && <p className="whitespace-pre-line text-[12px] leading-snug">{shop.address}</p>}
-          {shop.phone && <p className="text-[12px] leading-snug mt-0.5">{shop.phone}</p>}
+          <h1 className="text-[19px] font-bold uppercase tracking-wide leading-tight mb-2">{shop.shopName}</h1>
+          {shop.address && <p className="whitespace-pre-line text-[14px] leading-snug">{shop.address}</p>}
+          {shop.phone && <p className="text-[14px] font-bold leading-snug mt-0.5">{shop.phone}</p>}
           {headerLines.map((line, i) => (
-            <p key={i} className="text-[12px] leading-snug">{line}</p>
+            <p key={i} className="text-[14px] leading-snug">{line}</p>
           ))}
         </div>
 
         <Rule />
 
         {/* Invoice details */}
-        <div className="py-2 space-y-1 text-[12px]">
+        <div className="py-2 space-y-1 text-[14px]">
           <div className="flex justify-between gap-2">
             <span className="font-bold">Invoice No.</span>
-            <span>{sale.receiptNumber}</span>
+            <span className="font-bold">{sale.receiptNumber}</span>
           </div>
           <div className="flex justify-between gap-2">
             <span className="font-bold">Date</span>
@@ -205,28 +217,28 @@ export function ReceiptView({
         </div>
 
         {/* Items */}
-        <table className="w-full mt-2 border-collapse text-[11.5px]">
+        <table className="w-full mt-2 border-collapse text-[13px]">
           <colgroup>
             <col />
-            <col className="w-[13mm]" />
-            <col className="w-[15mm]" />
-            <col className="w-[15mm]" />
+            <col className="w-[11mm]" />
+            <col className="w-[17mm]" />
+            <col className="w-[18mm]" />
           </colgroup>
           <thead>
             <tr className="font-bold align-bottom">
-              <th className="text-left font-bold pb-1"># Product</th>
-              <th className="text-center font-bold pb-1">Quantity</th>
-              <th className="text-right font-bold pb-1">Unit Price</th>
-              <th className="text-right font-bold pb-1">Subtotal</th>
+              <th className="text-left font-bold pb-1"># Item</th>
+              <th className="text-center font-bold pb-1">Qty</th>
+              <th className="text-right font-bold pb-1">Price</th>
+              <th className="text-right font-bold pb-1">Amount</th>
             </tr>
             <tr>
-              <td colSpan={4} className="border-b border-dotted border-black" />
+              <td colSpan={4} className="border-b border-dashed border-black" />
             </tr>
           </thead>
           <tbody>
             {items.map((item, i) => (
               <tr key={item.id} className="align-middle">
-                <td className="py-1 pr-1 break-words">
+                <td className="py-1 pr-1 break-words font-bold">
                   <span className="mr-1">{i + 1}</span>
                   {item.partNumber ? `${item.partNumber}-` : ''}
                   {item.productName}
@@ -237,7 +249,7 @@ export function ReceiptView({
                   {billUnitLabel(item.unit)}
                 </td>
                 <td className="py-1 text-right">{formatAmount(item.unitPrice)}</td>
-                <td className="py-1 text-right">{formatAmount(item.lineTotal)}</td>
+                <td className="py-1 text-right font-bold">{formatAmount(item.lineTotal)}</td>
               </tr>
             ))}
           </tbody>
@@ -247,7 +259,7 @@ export function ReceiptView({
         <Rule />
 
         {/* Totals */}
-        <div className="py-2 ml-auto w-[80%] space-y-1">
+        <div className="py-2 space-y-1">
           <Row label="Subtotal:" value={rs(sale.subtotal)} strong />
           {hasDiscount && <Row label="Discount" value={`(-) ${rs(sale.discount)}`} />}
           <Row label="Total:" value={rs(sale.total)} strong />
@@ -282,7 +294,7 @@ export function ReceiptView({
 
         {/* Footer: earlier lines in italics, the last line bold (e.g. "Thank you and come again") */}
         {footerLines.length > 0 && (
-          <div className="text-center pt-2 space-y-1 text-[12px]">
+          <div className="text-center pt-2 space-y-1 text-[14px]">
             {footerLines.map((line, i) => (
               <p key={i} className={i === footerLines.length - 1 ? 'font-bold tracking-wide' : 'italic'}>
                 {line}
@@ -296,14 +308,14 @@ export function ReceiptView({
 }
 
 function Rule() {
-  return <div className="border-b border-dashed border-neutral-500" />;
+  return <div className="border-b border-dashed border-black" />;
 }
 
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className={`flex justify-between gap-3 ${strong ? 'text-[14px] font-bold' : 'text-[12px]'}`}>
+    <div className={`flex justify-between gap-3 ${strong ? 'text-[17px] font-bold' : 'text-[14px]'}`}>
       <span className="text-right flex-1">{label}</span>
-      <span className="w-[27mm] shrink-0 text-right whitespace-nowrap">{value}</span>
+      <span className="w-[32mm] shrink-0 text-right whitespace-nowrap">{value}</span>
     </div>
   );
 }
