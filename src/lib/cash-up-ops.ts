@@ -52,6 +52,9 @@ export interface DayCashFigures {
   cardSales: string;
   chequeSales: string;
   cardRefunds: string;
+  /** Sold on credit today: owed, not in the drawer. */
+  creditSales: string;
+  creditSalesCount: number;
   /** Cash credit customers paid towards what they owe. */
   cashReceived: string;
 }
@@ -131,6 +134,8 @@ export async function getDayCashFigures(date: string, executor: Executor = db): 
       cashCount: sql<string>`COALESCE(SUM(CASE WHEN ${sales.paymentMethod} = 'cash' THEN 1 ELSE 0 END), 0)`,
       card: sql<string>`COALESCE(SUM(CASE WHEN ${sales.paymentMethod} = 'card' THEN ${sales.total} ELSE 0 END), 0)`,
       cheque: sql<string>`COALESCE(SUM(CASE WHEN ${sales.paymentMethod} = 'cheque' THEN ${sales.total} ELSE 0 END), 0)`,
+      credit: sql<string>`COALESCE(SUM(CASE WHEN ${sales.paymentMethod} = 'credit' THEN ${sales.total} ELSE 0 END), 0)`,
+      creditCount: sql<string>`COALESCE(SUM(CASE WHEN ${sales.paymentMethod} = 'credit' THEN 1 ELSE 0 END), 0)`,
     })
     .from(sales)
     .where(and(eq(sales.status, 'completed'), gte(sales.createdAt, startUtc), lte(sales.createdAt, endUtc)));
@@ -162,6 +167,8 @@ export async function getDayCashFigures(date: string, executor: Executor = db): 
     chequeSales: money(saleRow?.cheque),
     cashRefunds: money(refundRow?.cash),
     cardRefunds: money(refundRow?.card),
+    creditSales: money(saleRow?.credit),
+    creditSalesCount: Number(saleRow?.creditCount ?? 0),
     cashReceived: money(receivedRow?.cash),
   };
 }

@@ -15,7 +15,11 @@ import {
 // Thin wrappers: authenticate, then call the op. Logic and tests live in src/lib/customer-ops.ts.
 
 function refresh<T>(res: OpResult<T>): OpResult<T> {
-  if (res.success) revalidatePath('/customers', 'layout');
+  if (res.success) {
+    revalidatePath('/customers', 'layout');
+    // A payment can be taken against a bill on its sale page.
+    revalidatePath('/sales', 'layout');
+  }
   return res;
 }
 

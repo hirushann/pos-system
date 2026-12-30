@@ -541,12 +541,18 @@ export const customerPayments = mysqlTable(
     method: varchar('method', { length: 16 }).notNull(),
     reference: varchar('reference', { length: 255 }),
     note: text('note'),
+    /**
+     * The credit bill this was paid against, when it was taken from that bill's page. It clears
+     * that bill first; anything over goes to the oldest bills. Empty = oldest bills first.
+     */
+    saleId: bigint('sale_id', { mode: 'number' }).references(() => sales.id, { onDelete: 'set null' }),
     receivedBy: varchar('received_by', { length: 255 })
       .notNull()
       .references(() => user.id),
     createdAt: ts('created_at').notNull().default(nowSql),
   },
   (t) => [
+    index('customer_payments_sale_idx').on(t.saleId),
     check('customer_payments_amount_check', sql`${t.amount} > 0`),
     check('customer_payments_method_check', sql`${t.method} IN ('cash', 'card', 'cheque', 'bank_transfer')`),
     index('customer_payments_customer_idx').on(t.customerId),

@@ -5,8 +5,9 @@ import { formatColomboDate } from '@/src/lib/dates';
 /*
  * Due dates on customer credit.
  *
- * A customer pays towards what they owe, not towards a given bill, so payments are taken to
- * clear their oldest bills first. A credit return comes off the bill it was returned from.
+ * A customer pays towards what they owe. A payment taken on a bill's own page clears that bill
+ * first; every other payment, and anything left over, clears their oldest bills first. A credit
+ * return comes off the bill it was returned from.
  * What is left of each bill after that is what is still unpaid on it, and it is overdue once
  * its due date is before today.
  */
@@ -55,6 +56,8 @@ export interface CreditBill {
   total: string;
   /** Returned from this bill and taken off what is owed. */
   returnedToCredit: string;
+  /** Payments taken against this bill (they are also counted in `credits`). */
+  paidToBill?: string;
 }
 
 export interface OpenBill {
@@ -79,9 +82,16 @@ export function openBills(bills: CreditBill[], credits: string, today: string): 
     a.billDate === b.billDate ? a.saleId - b.saleId : a.billDate < b.billDate ? -1 : 1,
   );
   let pool = Decimal.max(new Decimal(credits || 0), 0);
+  // Payments made against a bill go to that bill first.
+  const lefts = sorted.map((b) => {
+    const left = Decimal.max(new Decimal(b.total).minus(b.returnedToCredit || 0), 0);
+    const direct = Decimal.min(Decimal.max(new Decimal(b.paidToBill || 0), 0), left, pool);
+    pool = pool.minus(direct);
+    return left.minus(direct);
+  });
   const open: OpenBill[] = [];
-  for (const b of sorted) {
-    let left = Decimal.max(new Decimal(b.total).minus(b.returnedToCredit || 0), 0);
+  for (const [i, b] of sorted.entries()) {
+    let left = lefts[i];
     const used = Decimal.min(pool, left);
     pool = pool.minus(used);
     left = left.minus(used);

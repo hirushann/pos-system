@@ -27,6 +27,7 @@ import {
   CreditCard,
   Phone,
   Undo2,
+  Wallet,
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
@@ -35,20 +36,28 @@ import { VoidSaleDialog } from './void-sale-dialog';
 import { DeleteSaleDialog } from './delete-sale-dialog';
 import { SaleChequeInfo } from './sale-cheque-info';
 import { ReturnSaleDialog } from './return-sale-dialog';
+import { ReceiveBillPaymentDialog } from './receive-bill-payment-dialog';
 import type { SaleDetail } from '@/src/data/sales';
 import type { SaleReturnRecord } from '@/src/lib/returns-ops';
+import type { SaleCreditStatus } from '@/src/lib/customer-ops';
 
 interface SaleDetailViewProps {
   sale: SaleDetail;
   returns: SaleReturnRecord[];
+  /** Set on a credit bill (or a bounced cheque): what is unpaid and the payments against it. */
+  credit: SaleCreditStatus | null;
   isOwner: boolean;
 }
 
-export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) {
+const PAID_BY: Record<string, string> = { cash: 'Cash', card: 'Card', cheque: 'Cheque', bank_transfer: 'Bank transfer' };
+
+export function SaleDetailView({ sale, returns, credit, isOwner }: SaleDetailViewProps) {
   const [isVoidDialogOpen, setIsVoidDialogOpen] = React.useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
 
   const [isReturnDialogOpen, setIsReturnDialogOpen] = React.useState(false);
+  const [isPayDialogOpen, setIsPayDialogOpen] = React.useState(false);
+  const canTakePayment = credit !== null && sale.customerId !== null && Number(credit.unpaid) > 0;
 
   const isVoided = sale.status === 'voided';
   const returnedQty = new Map<number, number>();
@@ -98,7 +107,18 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canTakePayment && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setIsPayDialogOpen(true)}
+              className="gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Wallet className="h-3.5 w-3.5" />
+              <span>Receive Payment</span>
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -256,6 +276,61 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
         </div>
       </div>
 
+      {credit && (
+        <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-4 py-3">
+            <h2 className="flex items-center gap-2 text-sm font-bold">
+              <Wallet className="h-4 w-4 text-primary" />
+              Credit payment
+            </h2>
+            {Number(credit.unpaid) > 0 ? (
+              <Badge variant="outline" className="border-amber-500/50 text-xs text-amber-700 dark:text-amber-400">
+                Unpaid {formatLKR(credit.unpaid)}
+              </Badge>
+            ) : (
+              <Badge variant="secondary" className="bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-400">
+                Paid in full
+              </Badge>
+            )}
+          </div>
+          <div className="space-y-3 p-4 text-xs">
+            <div className="flex flex-wrap gap-x-8 gap-y-1">
+              <span className="text-muted-foreground">
+                Still unpaid on this bill:{' '}
+                <strong className="font-mono text-sm text-foreground">{formatLKR(credit.unpaid)}</strong>
+              </span>
+              {sale.customerId && (
+                <span className="text-muted-foreground">
+                  {sale.customerName || 'The customer'} owes in all:{' '}
+                  <Link href={`/customers/${sale.customerId}`} className="font-mono text-sm font-semibold text-primary underline-offset-4 hover:underline">
+                    {formatLKR(credit.customerOwes)}
+                  </Link>
+                </span>
+              )}
+            </div>
+            {credit.payments.length > 0 ? (
+              <ul className="divide-y rounded-lg border">
+                {credit.payments.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span>
+                      {formatColomboTimestamp(p.createdAt)} · {PAID_BY[p.method] ?? p.method}
+                      {p.reference ? ` (${p.reference})` : ''}
+                      {p.by ? ` · by ${p.by}` : ''}
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">{formatLKR(p.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">No payment has been taken on this bill yet.</p>
+            )}
+            <p className="text-[11px] text-muted-foreground">
+              Payments taken on the customer&apos;s page clear their oldest bills first.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Sale Items Table */}
       <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
         <div className="border-b bg-muted/30 px-4 py-3">
@@ -378,6 +453,20 @@ export function SaleDetailView({ sale, returns, isOwner }: SaleDetailViewProps) 
           onOpenChange={setIsReturnDialogOpen}
           sale={sale}
           returnedQty={returnedQty}
+          isOwner={isOwner}
+        />
+      )}
+
+      {canTakePayment && credit && sale.customerId !== null && (
+        <ReceiveBillPaymentDialog
+          key={credit.unpaid}
+          open={isPayDialogOpen}
+          onOpenChange={setIsPayDialogOpen}
+          saleId={sale.id}
+          customerId={sale.customerId}
+          receiptNumber={sale.receiptNumber}
+          customerName={sale.customerName}
+          unpaid={credit.unpaid}
           isOwner={isOwner}
         />
       )}

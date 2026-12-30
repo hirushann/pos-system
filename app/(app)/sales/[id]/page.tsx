@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { requireUser } from '@/src/lib/auth-guards';
 import { getSaleDetail } from '@/src/data/sales';
 import { getSaleReturns } from '@/src/lib/returns-ops';
+import { getSaleCreditStatus } from '@/src/lib/customer-ops';
 import { SaleDetailView } from '@/components/sales/sale-detail-view';
 
 export const metadata: Metadata = {
@@ -30,12 +31,13 @@ export default async function SaleDetailPage({
     notFound();
   }
 
-  const returns = await getSaleReturns(sale.id);
+  const [returns, credit] = await Promise.all([getSaleReturns(sale.id), getSaleCreditStatus(sale.id)]);
 
   return (
     <SaleDetailView
       sale={sale}
       returns={returns}
+      credit={credit}
       isOwner={user.role === 'owner'}
     />
   );

@@ -7,6 +7,7 @@ import {
   createCustomerOp,
   getCreditDueSummary,
   getCustomerDetail,
+  getSaleCreditStatus,
   recordCustomerPaymentOp,
   updateCustomerOp,
 } from '@/src/lib/customer-ops';
@@ -19,6 +20,8 @@ import {
 } from '@/src/lib/credit-due';
 import { addDays } from '@/src/lib/supplier-payables';
 import { getColomboDateString } from '@/src/lib/dates';
+import { getDayCashFigures } from '@/src/lib/cash-up-ops';
+import { getPaginatedSales } from '@/src/data/sales';
 import { resetTestDatabase, TEST_CASHIER, TEST_OWNER, type TestSeedData } from './test-helper';
 
 const bill = (saleId: number, billDate: string, dueDate: string | null, total: string, returned = '0'): CreditBill => ({
@@ -61,6 +64,21 @@ describe('due dates on customer credit', () => {
     expect(openBills([bill(9, '2026-12-14', today, '100.00')], '0', today)[0]).toMatchObject({ overdue: false, daysLate: 0 });
     // A bounced cheque (no due date) was due the day it was given
     expect(openBills([bill(8, '2026-12-11', null, '700.00')], '0', today)[0]).toMatchObject({ dueDate: '2026-12-11', daysLate: 10 });
+  });
+
+  it('a payment taken against a bill clears that bill first; anything over goes to the oldest', () => {
+    const today = '2026-12-21';
+    const bills = [
+      bill(1, '2026-11-01', '2026-12-01', '5000.00'),
+      { ...bill(2, '2026-12-20', '2027-01-19', '3000.00'), paidToBill: '3000.00' },
+    ];
+    // 3000 paid against bill 2 clears it, though bill 1 is older
+    expect(openBills(bills, '3000', today).map((b) => [b.saleId, b.unpaid])).toEqual([[1, '5000.00']]);
+    // Plus 1000 paid on the customer's page: that goes to the oldest
+    expect(openBills(bills, '4000', today).map((b) => [b.saleId, b.unpaid])).toEqual([[1, '4000.00']]);
+    // Bill 2 was later returned down to 1000: the 2000 over it goes to the oldest
+    const returned = [bills[0], { ...bills[1], returnedToCredit: '2000.00' }];
+    expect(openBills(returned, '3000', today).map((b) => [b.saleId, b.unpaid])).toEqual([[1, '3000.00']]);
   });
 
   it('rolls customers up: overdue, due within 7 days, everyone who owes with their next due date', () => {
@@ -183,5 +201,115 @@ describe('due dates on credit sales (pos_test)', () => {
     summary = await getCreditDueSummary(today);
     expect(summary.overdue).toBe('0.00');
     expect(summary.overdueCustomers).toBe(0);
+  });
+});
+
+describe('paying a credit bill from its sale (pos_test)', () => {
+  let seed: TestSeedData;
+  let customerId: number;
+  const today = getColomboDateString(new Date());
+  const creditSale = () =>
+    executeCompleteSale(
+      {
+        items: [{ productId: seed.product1Id, quantity: 1 }],
+        paymentMethod: 'credit' as const,
+        customerId,
+        discountType: 'none' as const,
+        discountValue: '0',
+      },
+      TEST_CASHIER,
+    );
+
+  beforeEach(async () => {
+    seed = await resetTestDatabase();
+    const res = await createCustomerOp({ name: 'Dilshan', phone: '0711234567', creditLimit: null }, TEST_OWNER);
+    customerId = res.data!.id;
+  });
+
+  it('clears that bill, shows on the sale and in the sales list, and its cash goes to the cash-up', async () => {
+    const older = await creditSale();
+    const newer = await creditSale();
+    const total = Number(newer.data!.total);
+    const newerId = newer.data!.saleId;
+
+    // Credit sales show on the cash-up for reference; no cash came in yet
+    let figures = await getDayCashFigures(today);
+    expect(figures.creditSalesCount).toBe(2);
+    expect(figures.creditSales).toBe((total * 2).toFixed(2));
+    expect(figures.cashReceived).toBe('0.00');
+
+    // Part payment on the newer bill
+    const part = await recordCustomerPaymentOp(
+      { customerId, saleId: newerId, amount: String(total / 2), method: 'cash' },
+      TEST_CASHIER,
+    );
+    expect(part.success).toBe(true);
+    let status = await getSaleCreditStatus(newerId);
+    expect(status).toMatchObject({ unpaid: (total / 2).toFixed(2), customerOwes: (total * 1.5).toFixed(2) });
+    expect(status!.payments.map((p) => p.amount)).toEqual([(total / 2).toFixed(2)]);
+    // The older bill is untouched
+    expect((await getSaleCreditStatus(older.data!.saleId))!.unpaid).toBe(total.toFixed(2));
+
+    // More than is unpaid on the bill is refused
+    const tooMuch = await recordCustomerPaymentOp(
+      { customerId, saleId: newerId, amount: String(total), method: 'cash' },
+      TEST_CASHIER,
+    );
+    expect(tooMuch.success).toBe(false);
+    expect(tooMuch.error).toMatch(/unpaid on/);
+
+    // The rest pays it in full
+    await recordCustomerPaymentOp({ customerId, saleId: newerId, amount: String(total / 2), method: 'cash' }, TEST_CASHIER);
+    status = await getSaleCreditStatus(newerId);
+    expect(status!.unpaid).toBe('0.00');
+    const again = await recordCustomerPaymentOp({ customerId, saleId: newerId, amount: '1', method: 'cash' }, TEST_CASHIER);
+    expect(again.error).toMatch(/already paid/);
+
+    // The sales list shows which credit bills are paid
+    const list = await getPaginatedSales({ paymentMethod: 'credit' }, TEST_OWNER);
+    const unpaid = new Map(list.items.map((i) => [i.id, i.creditUnpaid]));
+    expect(unpaid.get(newerId)).toBe('0.00');
+    expect(unpaid.get(older.data!.saleId)).toBe(total.toFixed(2));
+
+    // The cash taken is in today's cash-up
+    figures = await getDayCashFigures(today);
+    expect(figures.cashReceived).toBe(total.toFixed(2));
+
+    // The customer's history names the bill
+    const detail = await getCustomerDetail(customerId);
+    expect(detail!.ledger.filter((e) => e.kind === 'payment').every((e) => e.reference === `For ${newer.data!.receiptNumber}`)).toBe(true);
+  });
+
+  it("refuses a bill that is not this customer's credit bill, and a cashier taking card", async () => {
+    const sale = await creditSale();
+    const other = await createCustomerOp({ name: 'Someone Else', phone: null }, TEST_OWNER);
+    const wrong = await recordCustomerPaymentOp(
+      { customerId: other.data!.id, saleId: sale.data!.saleId, amount: '10', method: 'cash' },
+      TEST_OWNER,
+    );
+    expect(wrong.success).toBe(false);
+    expect(wrong.error).toMatch(/not an unpaid credit bill/);
+
+    const cash = await executeCompleteSale(
+      {
+        items: [{ productId: seed.product1Id, quantity: 1 }],
+        paymentMethod: 'cash',
+        amountTendered: '50000',
+        customerId,
+        discountType: 'none',
+        discountValue: '0',
+      },
+      TEST_CASHIER,
+    );
+    expect(await getSaleCreditStatus(cash.data!.saleId)).toBeNull();
+    const onCash = await recordCustomerPaymentOp({ customerId, saleId: cash.data!.saleId, amount: '10', method: 'cash' }, TEST_OWNER);
+    expect(onCash.success).toBe(false);
+
+    const card = await recordCustomerPaymentOp(
+      { customerId, saleId: sale.data!.saleId, amount: '10', method: 'card' },
+      TEST_CASHIER,
+    );
+    expect(card.success).toBe(false);
+    expect(card.error).toMatch(/cash payments only/);
   });
 });

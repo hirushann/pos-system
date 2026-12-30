@@ -25,11 +25,13 @@ import {
   Landmark,
   AlertTriangle,
   CheckCircle2,
+  Wallet,
 } from 'lucide-react';
 import { formatLKR } from '@/src/lib/money';
 import { formatColomboTimestamp } from '@/src/lib/dates';
 import type { SaleListItem } from '@/src/data/sales';
 import { DeleteSaleDialog } from './delete-sale-dialog';
+import { ReceiveBillPaymentDialog } from './receive-bill-payment-dialog';
 
 interface SalesTableProps {
   sales: SaleListItem[];
@@ -49,6 +51,7 @@ export function SalesTable({
   isOwner = false,
 }: SalesTableProps) {
   const [saleToDelete, setSaleToDelete] = React.useState<SaleListItem | null>(null);
+  const [billToPay, setBillToPay] = React.useState<SaleListItem | null>(null);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -181,6 +184,32 @@ export function SalesTable({
                         )}
                         <span>{sale.paymentMethod}</span>
                       </Badge>
+                      {sale.creditUnpaid !== null &&
+                        (Number(sale.creditUnpaid) > 0 ? (
+                          <>
+                          <p className="mt-1 text-[10px] font-semibold leading-tight text-amber-700 dark:text-amber-400">
+                            Unpaid
+                            <br />
+                            <span className="whitespace-nowrap">{formatLKR(sale.creditUnpaid)}</span>
+                          </p>
+                          {sale.customerId !== null && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setBillToPay(sale)}
+                              className="mt-1 h-6 gap-1 border-emerald-500/40 px-2 text-[11px] text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-400"
+                              aria-label={`Receive payment for ${sale.receiptNumber}`}
+                              title="Receive a full or part payment on this bill"
+                            >
+                              <Wallet className="h-3 w-3" />
+                              <span>Pay</span>
+                            </Button>
+                          )}
+                          </>
+                        ) : (
+                          <p className="mt-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">Paid</p>
+                        ))}
                     </TableCell>
 
                     {/* Status Badge */}
@@ -297,6 +326,22 @@ export function SalesTable({
           }}
           saleId={saleToDelete.id}
           receiptNumber={saleToDelete.receiptNumber}
+        />
+      )}
+
+      {billToPay && billToPay.customerId !== null && billToPay.creditUnpaid !== null && (
+        <ReceiveBillPaymentDialog
+          key={`${billToPay.id}-${billToPay.creditUnpaid}`}
+          open
+          onOpenChange={(next) => {
+            if (!next) setBillToPay(null);
+          }}
+          saleId={billToPay.id}
+          customerId={billToPay.customerId}
+          receiptNumber={billToPay.receiptNumber}
+          customerName={billToPay.customerName}
+          unpaid={billToPay.creditUnpaid}
+          isOwner={isOwner}
         />
       )}
     </div>

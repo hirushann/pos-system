@@ -1,6 +1,6 @@
 import { db } from '@/src/db';
 import { sales, saleItems, user } from '@/src/db/schema';
-import { getCustomerBalanceAfterSale } from '@/src/lib/customer-ops';
+import { getCustomerBalanceAfterSale, loadOpenBills } from '@/src/lib/customer-ops';
 import { eq, sql, and, desc, asc, inArray, count, gte, lte } from 'drizzle-orm';
 import { getColomboDateRange, getColomboDateString } from '@/src/lib/dates';
 import Decimal from 'decimal.js';
@@ -41,6 +41,9 @@ export interface SaleListItem {
   itemCount: number;
   voidedAt: Date | null;
   voidReason: string | null;
+  customerId: number | null;
+  /** On a completed credit bill: what is still unpaid on it ('0.00' once paid). Null otherwise. */
+  creditUnpaid: string | null;
 }
 
 export interface PaginatedSalesResult {
@@ -202,6 +205,7 @@ export async function getPaginatedSales(
       voidReason: sales.voidReason,
       cashierId: sales.cashierId,
       cashierName: user.name,
+      customerId: sales.customerId,
     })
     .from(sales)
     .leftJoin(user, eq(sales.cashierId, user.id))
@@ -237,6 +241,24 @@ export async function getPaginatedSales(
     countMap.set(ic.saleId, Number(ic.totalItems));
   }
 
+  // What is still unpaid on the credit bills on this page, per customer.
+  const today = getColomboDateString(new Date());
+  const creditCustomers = [
+    ...new Set(
+      rows
+        .filter((r) => r.paymentMethod === 'credit' && r.status === 'completed' && r.customerId !== null)
+        .map((r) => r.customerId as number),
+    ),
+  ];
+  const unpaidBySale = new Map<number, string>();
+  await Promise.all(
+    creditCustomers.map(async (customerId) => {
+      for (const bill of (await loadOpenBills(today, customerId)).get(customerId) ?? []) {
+        unpaidBySale.set(bill.saleId, bill.unpaid);
+      }
+    }),
+  );
+
   const items: SaleListItem[] = rows.map((r) => ({
     id: r.id,
     receiptNumber: r.receiptNumber,
@@ -256,6 +278,11 @@ export async function getPaginatedSales(
     itemCount: countMap.get(r.id) || 0,
     voidedAt: r.voidedAt,
     voidReason: r.voidReason,
+    customerId: r.customerId,
+    creditUnpaid:
+      r.paymentMethod === 'credit' && r.status === 'completed' && r.customerId !== null
+        ? (unpaidBySale.get(r.id) ?? '0.00')
+        : null,
   }));
 
   return {

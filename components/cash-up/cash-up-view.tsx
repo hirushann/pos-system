@@ -144,7 +144,11 @@ export function CashUpView({ summary, history, isOwner }: CashUpViewProps) {
             <Row label="Card sales" value={formatLKR(figures.cardSales)} />
             <Row label="Card refunds" value={`-${formatLKR(figures.cardRefunds)}`} />
             <Row label="Cheque sales" value={formatLKR(figures.chequeSales)} />
-            <p className="pt-2 text-[11px] text-muted-foreground">Only cash is counted in the drawer. Card and cheque are shown for reference.</p>
+            <Row label={`Credit sales (${figures.creditSalesCount})`} value={formatLKR(figures.creditSales)} />
+            <p className="pt-2 text-[11px] text-muted-foreground">
+              Only cash is counted in the drawer. Card, cheque and credit sales are shown for reference: credit
+              is added to what the customer owes, and their cash shows above when they pay.
+            </p>
           </CardContent>
         </Card>
         ) : (

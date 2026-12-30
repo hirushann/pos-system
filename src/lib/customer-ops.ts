@@ -87,6 +87,8 @@ export const customerPaymentSchema = z.object({
   method: z.enum(['cash', 'card', 'cheque', 'bank_transfer']),
   reference: optionalText(255),
   note: optionalText(1000),
+  /** Paid against this credit bill: it clears this bill first. */
+  saleId: z.number().int().positive().nullish().transform((v) => v ?? null),
 });
 
 function fail(err: z.ZodError): OpResult<never> {
@@ -260,6 +262,24 @@ async function recordCustomerPaymentOpUnlogged(
 
       const owed = await getCustomerBalance(data.customerId, tx);
       const amount = new Decimal(data.amount);
+      if (data.saleId) {
+        const [bill] = await tx
+          .select({ customerId: sales.customerId, receiptNumber: sales.receiptNumber })
+          .from(sales)
+          .where(and(eq(sales.id, data.saleId), sql`${owedSaleSql('sales')}`));
+        if (!bill || bill.customerId !== data.customerId) {
+          return { success: false, error: 'This bill is not an unpaid credit bill of this customer.' };
+        }
+        const unpaid = await unpaidOnBill(data.customerId, data.saleId);
+        if (unpaid.lessThanOrEqualTo(0)) return { success: false, error: `${bill.receiptNumber} is already paid.` };
+        if (amount.greaterThan(unpaid)) {
+          return {
+            success: false,
+            error: `Rs. ${unpaid.toFixed(2)} is unpaid on ${bill.receiptNumber}. The payment cannot be more than that.`,
+            fieldErrors: { amount: `At most ${unpaid.toFixed(2)}` },
+          };
+        }
+      }
       if (amount.greaterThan(owed)) {
         return {
           success: false,
@@ -276,6 +296,7 @@ async function recordCustomerPaymentOpUnlogged(
           method: data.method,
           reference: data.reference,
           note: data.note,
+          saleId: data.saleId,
           receivedBy: actor.id,
         })
         .$returningId();
@@ -400,9 +421,11 @@ export async function getCustomerDetail(customerId: number) {
         amount: customerPayments.amount,
         method: customerPayments.method,
         by: userTable.name,
+        bill: sales.receiptNumber,
       })
       .from(customerPayments)
       .leftJoin(userTable, eq(userTable.id, customerPayments.receivedBy))
+      .leftJoin(sales, eq(sales.id, customerPayments.saleId))
       .where(eq(customerPayments.customerId, customerId))
       .orderBy(desc(customerPayments.createdAt))
       .limit(500),
@@ -441,7 +464,7 @@ export async function getCustomerDetail(customerId: number) {
       kind: 'payment' as const,
       id: p.id,
       date: p.createdAt,
-      reference: p.reference ?? '',
+      reference: [p.bill && `For ${p.bill}`, p.reference].filter(Boolean).join(' · '),
       amount: new Decimal(p.amount).negated().toFixed(2),
       method: p.method,
       voided: false,
@@ -490,6 +513,7 @@ export async function loadOpenBills(today: string, customerId?: number): Promise
     due_date: Date | string | null;
     total: string;
     returned: string;
+    paid: string;
   };
   type CreditRow = { customer_id: number; credits: string };
   // mysql2 answers a raw query with [rows, fields]
@@ -500,7 +524,9 @@ export async function loadOpenBills(today: string, customerId?: number): Promise
     rowsOf<BillRow>(sql`
       SELECT s.id, s.receipt_number, s.customer_id, s.created_at, s.due_date, s.total,
         (SELECT COALESCE(SUM(r.refund_amount), 0) FROM ${saleReturns} r
-          WHERE r.sale_id = s.id AND r.refund_method = 'credit') AS returned
+          WHERE r.sale_id = s.id AND r.refund_method = 'credit') AS returned,
+        (SELECT COALESCE(SUM(p.amount), 0) FROM ${customerPayments} p
+          WHERE p.sale_id = s.id AND p.customer_id = s.customer_id) AS paid
       FROM ${sales} s
       WHERE s.customer_id IS NOT NULL AND ${owedSaleSql('s')} ${forCustomer}
     `),
@@ -536,6 +562,7 @@ export async function loadOpenBills(today: string, customerId?: number): Promise
       dueDate: r.due_date === null ? null : ymd(r.due_date),
       total: String(r.total),
       returnedToCredit: String(r.returned ?? '0'),
+      paidToBill: String(r.paid ?? '0'),
     });
     byCustomer.set(Number(r.customer_id), list);
   }
@@ -546,6 +573,61 @@ export async function loadOpenBills(today: string, customerId?: number): Promise
     if (open.length > 0) result.set(id, open);
   }
   return result;
+}
+
+/** What is still unpaid on one credit bill (0 when it is paid or not a credit bill). */
+async function unpaidOnBill(customerId: number, saleId: number): Promise<Decimal> {
+  const today = getColomboDateString(new Date());
+  const bill = (await loadOpenBills(today, customerId)).get(customerId)?.find((b) => b.saleId === saleId);
+  return new Decimal(bill?.unpaid ?? 0);
+}
+
+export interface BillPayment {
+  id: number;
+  createdAt: Date;
+  amount: string;
+  method: string;
+  reference: string | null;
+  by: string | null;
+}
+
+export interface SaleCreditStatus {
+  /** Still unpaid on this bill. */
+  unpaid: string;
+  /** Everything the customer owes, this bill included. */
+  customerOwes: string;
+  /** Payments taken against this bill. */
+  payments: BillPayment[];
+}
+
+/**
+ * For a credit bill (or a cheque sale whose cheque bounced): what is still unpaid on it, what
+ * the customer owes in all, and the payments taken against it. Null for any other sale.
+ */
+export async function getSaleCreditStatus(saleId: number): Promise<SaleCreditStatus | null> {
+  const [bill] = await db
+    .select({ customerId: sales.customerId })
+    .from(sales)
+    .where(and(eq(sales.id, saleId), sql`${owedSaleSql('sales')}`));
+  if (!bill?.customerId) return null;
+  const [unpaid, owes, payments] = await Promise.all([
+    unpaidOnBill(bill.customerId, saleId),
+    getCustomerBalance(bill.customerId),
+    db
+      .select({
+        id: customerPayments.id,
+        createdAt: customerPayments.createdAt,
+        amount: customerPayments.amount,
+        method: customerPayments.method,
+        reference: customerPayments.reference,
+        by: userTable.name,
+      })
+      .from(customerPayments)
+      .leftJoin(userTable, eq(userTable.id, customerPayments.receivedBy))
+      .where(eq(customerPayments.saleId, saleId))
+      .orderBy(asc(customerPayments.createdAt)),
+  ]);
+  return { unpaid: unpaid.toFixed(2), customerOwes: Decimal.max(owes, 0).toFixed(2), payments };
 }
 
 /** Customer credit for the dashboard: what is owed, overdue and due within a week. */
@@ -683,12 +765,15 @@ export async function recordCustomerPaymentOp(
 ): ReturnType<typeof recordCustomerPaymentOpUnlogged> {
   const res = await recordCustomerPaymentOpUnlogged(...args);
   if (res.success && res.data) {
-    const input = args[0] as { customerId: number; amount: string; method: string; reference?: string | null };
+    const input = args[0] as { customerId: number; amount: string; method: string; reference?: string | null; saleId?: number | null };
+    const [bill] = input.saleId
+      ? await db.select({ receiptNumber: sales.receiptNumber }).from(sales).where(eq(sales.id, input.saleId))
+      : [];
     await logActivity(args[1], {
       action: 'customer.payment',
       area: 'customers',
       entityId: input.customerId,
-      summary: `Payment of ${rs(input.amount)} by ${input.method.replace('_', ' ')} from ${await customerLabel(input.customerId)}${input.reference ? ` (ref ${input.reference})` : ''}, now owes ${rs(res.data.balance)}`,
+      summary: `Payment of ${rs(input.amount)} by ${input.method.replace('_', ' ')} from ${await customerLabel(input.customerId)}${bill ? ` for ${bill.receiptNumber}` : ''}${input.reference ? ` (ref ${input.reference})` : ''}, now owes ${rs(res.data.balance)}`,
     });
   }
   return res;
