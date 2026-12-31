@@ -22,12 +22,14 @@ import {
   GAP_LIMITS,
   LABEL_PREFS_STORAGE_KEY,
   ROW_HEIGHT_TRIM_MM,
-  TWO_UP_INSET_MM,
+  OFFSET_LIMITS,
   TWO_UP_PRESETS,
+  alignmentTestSize,
   describeLabelTotal,
   expandQueue,
   formatMm,
   gapSchema,
+  offsetSchema,
   groupLabelRows,
   parseLabelPrefs,
   rollLayoutError,
@@ -44,7 +46,7 @@ import {
   TableBody,
   TableCell,
 } from '@/components/ui/table';
-import { BarcodeLabelItem, LabelProductData } from './barcode-label-item';
+import { AlignmentTestLabel, BarcodeLabelItem, LabelProductData } from './barcode-label-item';
 import { lookupBarcode } from '@/src/actions/sales';
 import { searchProductsForLabels, getInternalBarcode, getPreferredSupplierNames } from '@/src/actions/products';
 import { toast } from 'sonner';
@@ -58,6 +60,7 @@ import {
   Loader2,
   Sparkles,
   Save,
+  Ruler,
 } from 'lucide-react';
 
 export interface QueueItem {
@@ -127,6 +130,25 @@ export function LabelsPrintView({
   const [gapMm, setGapMm] = React.useState(DEFAULT_GAP_MM);
   const [gapError, setGapError] = React.useState<string | null>(null);
 
+  // Nudges for a printer that prints a little off (2 across only)
+  const [offsetXText, setOffsetXText] = React.useState('0');
+  const [offsetYText, setOffsetYText] = React.useState('0');
+  const [offsetXMm, setOffsetXMm] = React.useState(0);
+  const [offsetYMm, setOffsetYMm] = React.useState(0);
+  const [offsetError, setOffsetError] = React.useState<{ x: string | null; y: string | null }>({ x: null, y: null });
+
+  const applyOffset = (axis: 'x' | 'y', v: string) => {
+    (axis === 'x' ? setOffsetXText : setOffsetYText)(v);
+    const parsed = offsetSchema.safeParse(Number(v));
+    if (v.trim() === '' || !parsed.success) {
+      const msg = parsed.success ? 'Enter an offset (0 for none)' : parsed.error.issues[0]?.message ?? 'Invalid offset';
+      setOffsetError((e) => ({ ...e, [axis]: msg }));
+      return;
+    }
+    setOffsetError((e) => ({ ...e, [axis]: null }));
+    (axis === 'x' ? setOffsetXMm : setOffsetYMm)(parsed.data);
+  };
+
   const applyGap = (g: string) => {
     setGapText(g);
     const parsed = gapSchema.safeParse(Number(g));
@@ -158,6 +180,10 @@ export function LabelsPrintView({
         setPerRow(prefs.perRow);
         setGapText(String(prefs.gapMm));
         setGapMm(prefs.gapMm);
+        setOffsetXText(String(prefs.offsetXMm));
+        setOffsetXMm(prefs.offsetXMm);
+        setOffsetYText(String(prefs.offsetYMm));
+        setOffsetYMm(prefs.offsetYMm);
       }
       setPrefsRestored(true);
     }, 0);
@@ -166,13 +192,13 @@ export function LabelsPrintView({
 
   React.useEffect(() => {
     if (!prefsRestored) return;
-    const prefs: LabelPrintPrefs = { layout, size: labelSize, perRow, gapMm };
+    const prefs: LabelPrintPrefs = { layout, size: labelSize, perRow, gapMm, offsetXMm, offsetYMm };
     try {
       localStorage.setItem(LABEL_PREFS_STORAGE_KEY, JSON.stringify(prefs));
     } catch {
       // storage full or blocked: settings just aren't remembered
     }
-  }, [prefsRestored, layout, labelSize, perRow, gapMm]);
+  }, [prefsRestored, layout, labelSize, perRow, gapMm, offsetXMm, offsetYMm]);
 
   const twoUpPreset = TWO_UP_PRESETS.find((p) => sameLabelSize(p, labelSize) && p.gapMm === gapMm);
   const presetValue =
@@ -188,7 +214,13 @@ export function LabelsPrintView({
   const labelsPerRow: LabelsPerRow = layout === 'thermal' ? perRow : 1;
   const twoUp = labelsPerRow === 2;
   const pageSize = rollPageSize(labelSize, labelsPerRow, gapMm);
-  const rollError = sizeError ?? (perRow === 2 ? gapError ?? rollLayoutError(labelSize, perRow, gapMm) : null);
+  const rollError =
+    sizeError ??
+    (perRow === 2
+      ? gapError ?? offsetError.x ?? offsetError.y ?? rollLayoutError(labelSize, perRow, gapMm)
+      : null);
+  const alignment = alignmentTestSize(labelSize);
+  const twoUpOptions = React.useMemo(() => ({ offsetXMm, offsetYMm }), [offsetXMm, offsetYMm]);
   const sizeBlocksPrint = layout === 'thermal' && rollError !== null;
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [isSearching, setIsSearching] = React.useState<boolean>(false);
@@ -204,6 +236,8 @@ export function LabelsPrintView({
   // One-off print of a single label (used by the per-row "Print 1" button); with 2 across it fills the row.
   const [singleLabel, setSingleLabel] = React.useState<LabelProductData | null>(null);
   const printLabels = React.useMemo(() => (singleLabel ? [singleLabel] : flattenedLabels), [singleLabel, flattenedLabels]);
+  // One-off print of the alignment test (one row, 2 across)
+  const [alignmentTest, setAlignmentTest] = React.useState(false);
   const printRows = React.useMemo(() => groupLabelRows(printLabels, labelsPerRow), [printLabels, labelsPerRow]);
 
   // The print area is portalled into <body>, outside the app shell, so the shell's
@@ -221,6 +255,14 @@ export function LabelsPrintView({
     window.print();
     return () => window.removeEventListener('afterprint', reset);
   }, [singleLabel]);
+
+  React.useEffect(() => {
+    if (!alignmentTest) return;
+    const reset = () => setAlignmentTest(false);
+    window.addEventListener('afterprint', reset, { once: true });
+    window.print();
+    return () => window.removeEventListener('afterprint', reset);
+  }, [alignmentTest]);
 
   const handleSearch = async (query: string) => {
     const clean = query.trim();
@@ -305,6 +347,14 @@ export function LabelsPrintView({
     setSingleLabel(product);
   };
 
+  const handlePrintAlignmentTest = () => {
+    if (sizeBlocksPrint) {
+      toast.error(rollError);
+      return;
+    }
+    setAlignmentTest(true);
+  };
+
   const handlePrint = () => {
     if (sizeBlocksPrint) {
       toast.error(rollError);
@@ -377,6 +427,43 @@ export function LabelsPrintView({
             height: 100% !important;
             break-after: auto;
             page-break-after: auto;
+          }${
+            twoUp
+              ? `
+          /* 2 across: nothing may be wider than the page, or Chrome shrinks everything to fit.
+             The left sticker starts at 0 mm, the right one at width + gap, columns never shrink. */
+          html,
+          body,
+          .print-only-container {
+            width: ${pageSize.widthMm}mm !important;
+            min-width: 0 !important;
+            max-width: ${pageSize.widthMm}mm !important;
+            zoom: 1 !important;
+            transform: none !important;
+          }
+          .print-only-container {
+            overflow: hidden !important;
+          }
+          .label-row {
+            grid-template-columns: ${labelSize.widthMm}mm ${labelSize.widthMm}mm;
+            justify-content: start;
+            margin: 0;
+            padding: 0;
+          }
+          .label-row > .label-two-up {
+            width: ${labelSize.widthMm}mm !important;
+            min-width: ${labelSize.widthMm}mm !important;
+            max-width: ${labelSize.widthMm}mm !important;
+            margin: 0 !important;
+          }
+          .label-two-up,
+          .label-two-up * {
+            color: #000 !important;
+            opacity: 1 !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }`
+              : ''
           }
           .a4-sheet-grid {
             display: grid !important;
@@ -576,6 +663,54 @@ export function LabelsPrintView({
                     </div>
                   )}
                 </div>
+                {perRow === 2 && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          ['x', 'Horizontal offset (mm)', offsetXText, 'Positive moves right'],
+                          ['y', 'Vertical offset (mm)', offsetYText, 'Positive moves down'],
+                        ] as const
+                      ).map(([axis, label, value, hint]) => (
+                        <div key={axis} className="space-y-1">
+                          <Label htmlFor={`label-offset-${axis}`} className="text-[11px] text-muted-foreground">
+                            {label}
+                          </Label>
+                          <Input
+                            id={`label-offset-${axis}`}
+                            type="number"
+                            inputMode="decimal"
+                            step="0.5"
+                            min={OFFSET_LIMITS.min}
+                            max={OFFSET_LIMITS.max}
+                            value={value}
+                            onChange={(e) => applyOffset(axis, e.target.value)}
+                            className="h-9 font-mono"
+                            title={hint}
+                            aria-invalid={offsetError[axis] !== null}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handlePrintAlignmentTest}
+                      disabled={sizeBlocksPrint}
+                      className="w-full gap-1.5 text-xs"
+                    >
+                      <Ruler className="h-3.5 w-3.5" />
+                      Print alignment test
+                    </Button>
+                    <p className="text-[11px] text-muted-foreground">
+                      Prints one row: a {formatMm(alignment.boxW)} × {formatMm(alignment.boxH)} mm box inside each
+                      sticker with a {alignment.ruler} mm line. If the line measures shorter than {alignment.ruler} mm,
+                      the print dialog is shrinking the page: under More settings set Scale to Custom 100. If the boxes
+                      are only shifted, move them with the offsets (+ moves right / down).
+                    </p>
+                  </div>
+                )}
                 {rollError ? (
                   <p className="text-xs text-destructive" role="alert">{rollError}</p>
                 ) : (
@@ -905,7 +1040,7 @@ export function LabelsPrintView({
                             showSupplier={showSupplier}
                             layout="thermal"
                             size={labelSize}
-                            insetMm={TWO_UP_INSET_MM}
+                            twoUp={twoUpOptions}
                           />
                           {isExtra && (
                             <span className="absolute right-0.5 top-0.5 rounded bg-amber-400 px-1 text-[9px] font-semibold text-black">
@@ -950,7 +1085,21 @@ export function LabelsPrintView({
       {isClient &&
         createPortal(
           <div className="print-only-container">
-            {twoUp ? (
+            {twoUp && alignmentTest ? (
+              <div>
+                <div className="label-row">
+                  {(['Left', 'Right'] as const).map((side) => (
+                    <AlignmentTestLabel
+                      key={side}
+                      side={side}
+                      size={labelSize}
+                      offsetXMm={offsetXMm}
+                      offsetYMm={offsetYMm}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : twoUp ? (
               <div>
                 {printRows.rows.map((row, r) => (
                   <div key={r} className="label-row">
@@ -963,7 +1112,7 @@ export function LabelsPrintView({
                         showSupplier={showSupplier}
                         layout="thermal"
                         size={labelSize}
-                        insetMm={TWO_UP_INSET_MM}
+                        twoUp={twoUpOptions}
                       />
                     ))}
                   </div>

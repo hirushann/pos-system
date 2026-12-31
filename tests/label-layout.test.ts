@@ -3,8 +3,10 @@ import {
   DEFAULT_GAP_MM,
   TWO_UP_PRESETS,
   describeLabelTotal,
+  alignmentTestSize,
   expandQueue,
   groupLabelRows,
+  offsetSchema,
   parseLabelPrefs,
   rollLayoutError,
   rollPageSize,
@@ -34,6 +36,16 @@ describe('roll page size', () => {
   it('refuses 2 across wider than the printer', () => {
     expect(rollLayoutError({ widthMm: 60, heightMm: 40 }, 2, 2.5)).toMatch(/122\.5 mm, wider than 110 mm/);
     expect(rollLayoutError({ widthMm: 100, heightMm: 50 }, 1, 2.5)).toBeNull();
+  });
+});
+
+describe('alignment test', () => {
+  it('draws a 46 x 20 mm box and a 40 mm ruler on a 50 x 24 mm sticker', () => {
+    expect(alignmentTestSize({ widthMm: 50, heightMm: 24 })).toEqual({ boxW: 46, boxH: 20, ruler: 40 });
+  });
+
+  it('keeps the ruler inside the box on narrow stickers', () => {
+    expect(alignmentTestSize({ widthMm: 30, heightMm: 20 })).toEqual({ boxW: 26, boxH: 16, ruler: 20 });
   });
 });
 
@@ -102,16 +114,25 @@ describe('remembered print settings', () => {
   const shopSize = { widthMm: 50, heightMm: 25 };
 
   it('come back the same after a reload', () => {
-    const prefs = { layout: 'thermal', size: { widthMm: 50, heightMm: 24 }, perRow: 2, gapMm: 2.5 } as const;
+    const prefs = {
+      layout: 'thermal',
+      size: { widthMm: 50, heightMm: 24 },
+      perRow: 2,
+      gapMm: 2.5,
+      offsetXMm: 1.5,
+      offsetYMm: -0.5,
+    } as const;
     expect(parseLabelPrefs(JSON.stringify(prefs), shopSize)).toEqual(prefs);
     expect(parseLabelPrefs(JSON.stringify({ ...prefs, layout: 'a4' }), shopSize).layout).toBe('a4');
   });
 
   it('fall back safely when missing or broken', () => {
-    const fallback = { layout: 'thermal', size: shopSize, perRow: 1, gapMm: DEFAULT_GAP_MM };
+    const fallback = { layout: 'thermal', size: shopSize, perRow: 1, gapMm: DEFAULT_GAP_MM, offsetXMm: 0, offsetYMm: 0 };
     expect(parseLabelPrefs(null, shopSize)).toEqual(fallback);
     expect(parseLabelPrefs('not json{', shopSize)).toEqual(fallback);
-    expect(parseLabelPrefs({ layout: 'roll', size: { widthMm: 5 }, perRow: 3, gapMm: -1 }, shopSize)).toEqual(fallback);
+    expect(
+      parseLabelPrefs({ layout: 'roll', size: { widthMm: 5 }, perRow: 3, gapMm: -1, offsetXMm: 9, offsetYMm: 'up' }, shopSize),
+    ).toEqual(fallback);
     expect(parseLabelPrefs(undefined, DEFAULT_LABEL_SIZE).size).toEqual(DEFAULT_LABEL_SIZE);
   });
 
@@ -121,7 +142,15 @@ describe('remembered print settings', () => {
       size: { widthMm: 50, heightMm: 24 },
       perRow: 2,
       gapMm: DEFAULT_GAP_MM,
+      offsetXMm: 0,
+      offsetYMm: 0,
     });
+  });
+
+  it('round offsets to 0.1 mm and refuse more than 5 mm', () => {
+    expect(parseLabelPrefs({ offsetXMm: -1.26, offsetYMm: 0.04 }, shopSize)).toMatchObject({ offsetXMm: -1.3, offsetYMm: 0 });
+    expect(offsetSchema.safeParse(5.1).success).toBe(false);
+    expect(offsetSchema.safeParse(-5).success).toBe(true);
   });
 
   it('drop back to 1 across when a saved 2-across setup is too wide', () => {

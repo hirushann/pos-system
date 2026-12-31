@@ -18,6 +18,21 @@ export const MAX_ROLL_PAGE_WIDTH_MM = LABEL_LIMITS.maxWidth;
 export const ROW_HEIGHT_TRIM_MM = 0.2;
 /** Content stays this far inside each sticker when printing 2 across. */
 export const TWO_UP_INSET_MM = 2;
+/** Nudges for a printer that prints a little off; kept small so nothing spills off the sticker. */
+export const OFFSET_LIMITS = { min: -5, max: 5 } as const;
+/** Longest ruler line on the alignment test. */
+export const ALIGNMENT_RULER_MM = 40;
+
+/**
+ * The alignment test draws a box TWO_UP_INSET_MM inside each sticker (46 x 20 mm on 50 x 24 mm)
+ * and a ruler line inside it (40 mm), so a misplaced or shrunk print shows up at once.
+ */
+export function alignmentTestSize(size: LabelSize) {
+  const boxW = Math.max(size.widthMm - 2 * TWO_UP_INSET_MM, 1);
+  const boxH = Math.max(size.heightMm - 2 * TWO_UP_INSET_MM, 1);
+  const ruler = Math.max(Math.min(ALIGNMENT_RULER_MM, Math.floor(boxW - 6)), 5);
+  return { boxW, boxH, ruler };
+}
 
 export interface RollPreset extends LabelSize {
   perRow: LabelsPerRow;
@@ -94,12 +109,22 @@ export function rollLayoutError(size: LabelSize, perRow: LabelsPerRow, gapMm: nu
   return null;
 }
 
+export const offsetSchema = z
+  .number({ error: 'Offset must be a number' })
+  .min(OFFSET_LIMITS.min, `Offset must be at least ${OFFSET_LIMITS.min} mm`)
+  .max(OFFSET_LIMITS.max, `Offset cannot exceed ${OFFSET_LIMITS.max} mm`)
+  .transform((v) => Math.round(v * 10) / 10);
+
 /** Label print settings remembered on this computer. */
 export interface LabelPrintPrefs {
   layout: LabelFormat;
   size: LabelSize;
   perRow: LabelsPerRow;
   gapMm: number;
+  /** Moves everything printed 2 across right (+) or left (−), in mm. */
+  offsetXMm: number;
+  /** Moves everything printed 2 across down (+) or up (−), in mm. */
+  offsetYMm: number;
 }
 
 export const LABEL_PREFS_STORAGE_KEY = 'pos_label_print_prefs';
@@ -120,11 +145,15 @@ export function parseLabelPrefs(raw: unknown, fallbackSize: LabelSize): LabelPri
   const obj = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
   const size = labelSizeSchema.safeParse(obj.size);
   const gap = gapSchema.safeParse(obj.gapMm);
+  const offsetX = offsetSchema.safeParse(obj.offsetXMm);
+  const offsetY = offsetSchema.safeParse(obj.offsetYMm);
   const prefs: LabelPrintPrefs = {
     layout: obj.layout === 'a4' ? 'a4' : 'thermal',
     size: size.success ? size.data : fallbackSize,
     perRow: obj.perRow === 2 ? 2 : 1,
     gapMm: gap.success ? gap.data : DEFAULT_GAP_MM,
+    offsetXMm: offsetX.success ? offsetX.data : 0,
+    offsetYMm: offsetY.success ? offsetY.data : 0,
   };
   // A remembered 2-across setup that no longer fits drops back to 1 across
   if (rollLayoutError(prefs.size, prefs.perRow, prefs.gapMm)) prefs.perRow = 1;
