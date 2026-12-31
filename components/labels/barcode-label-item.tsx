@@ -23,6 +23,11 @@ interface BarcodeLabelItemProps {
   layout: 'thermal' | 'a4';
   /** Roll label size (thermal layout only). */
   size?: LabelSize;
+  /**
+   * Fixed space kept clear inside the sticker on every side (thermal only). Used 2 across,
+   * where the stickers can sit a little off the printed row; 1 across keeps its own padding.
+   */
+  insetMm?: number;
 }
 
 export function BarcodeLabelItem({
@@ -32,6 +37,7 @@ export function BarcodeLabelItem({
   showSupplier = false,
   layout,
   size = DEFAULT_LABEL_SIZE,
+  insetMm,
 }: BarcodeLabelItemProps) {
   // The roll layout was designed at 50 x 25 mm; text scales with the label, never past the short side
   const scale = Math.min(size.widthMm / 50, size.heightMm / 25);
@@ -55,7 +61,7 @@ export function BarcodeLabelItem({
         style={{
           width: `${size.widthMm}mm`,
           height: `${size.heightMm}mm`,
-          padding: `${1.5 * scale}mm ${2 * scale}mm`,
+          padding: insetMm !== undefined ? `${insetMm}mm` : `${1.5 * scale}mm ${2 * scale}mm`,
           boxSizing: 'border-box',
           fontSize: `${scale}px`,
         }}

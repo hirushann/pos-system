@@ -18,6 +18,25 @@ import {
   type LabelSize,
 } from '@/src/lib/label-size';
 import {
+  DEFAULT_GAP_MM,
+  GAP_LIMITS,
+  LABEL_PREFS_STORAGE_KEY,
+  ROW_HEIGHT_TRIM_MM,
+  TWO_UP_INSET_MM,
+  TWO_UP_PRESETS,
+  describeLabelTotal,
+  expandQueue,
+  formatMm,
+  gapSchema,
+  groupLabelRows,
+  parseLabelPrefs,
+  rollLayoutError,
+  rollPageSize,
+  type LabelFormat,
+  type LabelPrintPrefs,
+  type LabelsPerRow,
+} from '@/src/lib/label-layout';
+import {
   Table,
   TableHeader,
   TableRow,
@@ -61,7 +80,7 @@ export function LabelsPrintView({
   const [queue, setQueue] = React.useState<QueueItem[]>(
     initialQueueItem ? [initialQueueItem] : [],
   );
-  const [layout, setLayout] = React.useState<'thermal' | 'a4'>('thermal');
+  const [layout, setLayout] = React.useState<LabelFormat>('thermal');
   const [showPrice, setShowPrice] = React.useState<boolean>(true);
   const [showSupplier, setShowSupplier] = React.useState<boolean>(true);
 
@@ -102,10 +121,75 @@ export function LabelsPrintView({
     }
   };
 
-  const presetValue = LABEL_PRESETS.some((p) => sameLabelSize(p, labelSize))
-    ? `${labelSize.widthMm}x${labelSize.heightMm}`
-    : 'custom';
-  const sizeBlocksPrint = layout === 'thermal' && sizeError !== null;
+  // Labels across the roll (Thermal Roll only) and the gap between them
+  const [perRow, setPerRow] = React.useState<LabelsPerRow>(1);
+  const [gapText, setGapText] = React.useState(String(DEFAULT_GAP_MM));
+  const [gapMm, setGapMm] = React.useState(DEFAULT_GAP_MM);
+  const [gapError, setGapError] = React.useState<string | null>(null);
+
+  const applyGap = (g: string) => {
+    setGapText(g);
+    const parsed = gapSchema.safeParse(Number(g));
+    if (g.trim() === '' || !parsed.success) {
+      setGapError(parsed.success ? 'Enter the gap between labels' : parsed.error.issues[0]?.message ?? 'Invalid gap');
+      return;
+    }
+    setGapError(null);
+    setGapMm(parsed.data);
+  };
+
+  // Format, size, labels per row and gap are remembered on this computer. They are read back
+  // after mount (the server can't see localStorage), and only saved once they have been read.
+  const [prefsRestored, setPrefsRestored] = React.useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      let stored: string | null = null;
+      try {
+        stored = localStorage.getItem(LABEL_PREFS_STORAGE_KEY);
+      } catch {
+        // storage blocked: keep the shop defaults
+      }
+      if (stored) {
+        const prefs = parseLabelPrefs(stored, savedLabelSize);
+        setLayout(prefs.layout);
+        setWidthText(String(prefs.size.widthMm));
+        setHeightText(String(prefs.size.heightMm));
+        setLabelSize(prefs.size);
+        setPerRow(prefs.perRow);
+        setGapText(String(prefs.gapMm));
+        setGapMm(prefs.gapMm);
+      }
+      setPrefsRestored(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [savedLabelSize]);
+
+  React.useEffect(() => {
+    if (!prefsRestored) return;
+    const prefs: LabelPrintPrefs = { layout, size: labelSize, perRow, gapMm };
+    try {
+      localStorage.setItem(LABEL_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // storage full or blocked: settings just aren't remembered
+    }
+  }, [prefsRestored, layout, labelSize, perRow, gapMm]);
+
+  const twoUpPreset = TWO_UP_PRESETS.find((p) => sameLabelSize(p, labelSize) && p.gapMm === gapMm);
+  const presetValue =
+    perRow === 2
+      ? twoUpPreset
+        ? `${twoUpPreset.widthMm}x${twoUpPreset.heightMm}x2`
+        : 'custom'
+      : LABEL_PRESETS.some((p) => sameLabelSize(p, labelSize))
+        ? `${labelSize.widthMm}x${labelSize.heightMm}`
+        : 'custom';
+
+  // 2 across applies to the roll only; A4 sheets keep their own grid
+  const labelsPerRow: LabelsPerRow = layout === 'thermal' ? perRow : 1;
+  const twoUp = labelsPerRow === 2;
+  const pageSize = rollPageSize(labelSize, labelsPerRow, gapMm);
+  const rollError = sizeError ?? (perRow === 2 ? gapError ?? rollLayoutError(labelSize, perRow, gapMm) : null);
+  const sizeBlocksPrint = layout === 'thermal' && rollError !== null;
   const [searchQuery, setSearchQuery] = React.useState<string>('');
   const [isSearching, setIsSearching] = React.useState<boolean>(false);
   const [searchResults, setSearchResults] = React.useState<
@@ -113,19 +197,14 @@ export function LabelsPrintView({
   >([]);
 
   // Expand queue items into single label list for printing
-  const flattenedLabels = React.useMemo(() => {
-    const list: LabelProductData[] = [];
-    for (const item of queue) {
-      for (let i = 0; i < item.count; i++) {
-        list.push(item.product);
-      }
-    }
-    return list;
-  }, [queue]);
+  const flattenedLabels = React.useMemo<LabelProductData[]>(() => expandQueue(queue), [queue]);
+  // Printed rows: with 2 across, an odd total gets one more copy of the last label
+  const queueRows = React.useMemo(() => groupLabelRows(flattenedLabels, labelsPerRow), [flattenedLabels, labelsPerRow]);
 
-  // One-off print of a single label (used by the per-row "Print 1" button).
+  // One-off print of a single label (used by the per-row "Print 1" button); with 2 across it fills the row.
   const [singleLabel, setSingleLabel] = React.useState<LabelProductData | null>(null);
-  const printLabels = singleLabel ? [singleLabel] : flattenedLabels;
+  const printLabels = React.useMemo(() => (singleLabel ? [singleLabel] : flattenedLabels), [singleLabel, flattenedLabels]);
+  const printRows = React.useMemo(() => groupLabelRows(printLabels, labelsPerRow), [printLabels, labelsPerRow]);
 
   // The print area is portalled into <body>, outside the app shell, so the shell's
   // fixed heights / scroll containers can't clip it or push labels onto extra pages.
@@ -220,7 +299,7 @@ export function LabelsPrintView({
 
   const handlePrintOne = (product: LabelProductData) => {
     if (sizeBlocksPrint) {
-      toast.error(sizeError);
+      toast.error(rollError);
       return;
     }
     setSingleLabel(product);
@@ -228,7 +307,7 @@ export function LabelsPrintView({
 
   const handlePrint = () => {
     if (sizeBlocksPrint) {
-      toast.error(sizeError);
+      toast.error(rollError);
       return;
     }
     if (flattenedLabels.length === 0) {
@@ -251,7 +330,7 @@ export function LabelsPrintView({
 
         @media print {
           @page {
-            size: ${layout === 'thermal' ? `${labelSize.widthMm}mm ${labelSize.heightMm}mm` : '210mm 297mm'};
+            size: ${layout === 'thermal' ? `${pageSize.widthMm}mm ${pageSize.heightMm}mm` : '210mm 297mm'};
             margin: ${layout === 'thermal' ? '0' : '10.7mm 9.75mm'};
           }
           html,
@@ -274,6 +353,28 @@ export function LabelsPrintView({
             page-break-after: always;
           }
           .label-thermal-card:last-child {
+            break-after: auto;
+            page-break-after: auto;
+          }
+          /* 2 across: each page is exactly one row of stickers */
+          .label-row {
+            display: grid !important;
+            grid-template-columns: repeat(${labelsPerRow}, ${labelSize.widthMm}mm);
+            column-gap: ${gapMm}mm;
+            width: ${pageSize.widthMm}mm;
+            height: ${Math.max(labelSize.heightMm - ROW_HEIGHT_TRIM_MM, 1)}mm;
+            overflow: hidden;
+            break-after: page;
+            page-break-after: always;
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
+          .label-row:last-child {
+            break-after: auto;
+            page-break-after: auto;
+          }
+          .label-row .label-thermal-card {
+            height: 100% !important;
             break-after: auto;
             page-break-after: auto;
           }
@@ -310,7 +411,7 @@ export function LabelsPrintView({
               size="lg"
             >
               <Printer className="h-4 w-4" />
-              Print {flattenedLabels.length} Label{flattenedLabels.length === 1 ? '' : 's'}
+              Print {queueRows.total} Label{queueRows.total === 1 ? '' : 's'}
             </Button>
           </div>
         </div>
@@ -324,7 +425,7 @@ export function LabelsPrintView({
             </Label>
             <RadioGroup
               value={layout}
-              onValueChange={(val: 'thermal' | 'a4') => setLayout(val)}
+              onValueChange={(val: LabelFormat) => setLayout(val)}
               className="grid grid-cols-2 gap-2"
             >
               <label
@@ -338,7 +439,9 @@ export function LabelsPrintView({
                 <RadioGroupItem value="thermal" id="layout-thermal" className="sr-only" />
                 <span className="text-sm font-semibold">Thermal Roll</span>
                 <span className="text-xs text-muted-foreground mt-0.5">{formatLabelSize(labelSize)}</span>
-                <span className="text-[10px] mt-1 text-muted-foreground">1 label / page</span>
+                <span className="text-[10px] mt-1 text-muted-foreground">
+                  {perRow === 2 ? '2 labels / row' : '1 label / page'}
+                </span>
               </label>
 
               <label
@@ -359,14 +462,20 @@ export function LabelsPrintView({
             {layout === 'thermal' && (
               <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
                 <Label htmlFor="label-preset" className="text-xs font-medium">
-                  Label size on the roll
+                  Label size on the roll (one sticker)
                 </Label>
                 <Select
                   value={presetValue}
                   onValueChange={(v) => {
                     if (v === 'custom') return;
-                    const [w, h] = v.split('x');
+                    const [w, h, across] = v.split('x');
                     applySize(w, h);
+                    if (across === '2') {
+                      setPerRow(2);
+                      applyGap(String(TWO_UP_PRESETS.find((p) => `${p.widthMm}x${p.heightMm}` === `${w}x${h}`)?.gapMm ?? DEFAULT_GAP_MM));
+                    } else {
+                      setPerRow(1);
+                    }
                   }}
                 >
                   <SelectTrigger id="label-preset" className="h-9 w-full">
@@ -376,6 +485,11 @@ export function LabelsPrintView({
                     {LABEL_PRESETS.map((p) => (
                       <SelectItem key={`${p.widthMm}x${p.heightMm}`} value={`${p.widthMm}x${p.heightMm}`}>
                         {formatLabelSize(p)}
+                      </SelectItem>
+                    ))}
+                    {TWO_UP_PRESETS.map((p) => (
+                      <SelectItem key={`${p.widthMm}x${p.heightMm}x2`} value={`${p.widthMm}x${p.heightMm}x2`}>
+                        {formatLabelSize(p)}, 2 per row
                       </SelectItem>
                     ))}
                     <SelectItem value="custom">Custom size</SelectItem>
@@ -417,13 +531,72 @@ export function LabelsPrintView({
                     />
                   </div>
                 </div>
-                {sizeError ? (
-                  <p className="text-xs text-destructive" role="alert">{sizeError}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label id="label-per-row-label" className="text-[11px] text-muted-foreground">
+                      Labels per row
+                    </Label>
+                    <RadioGroup
+                      value={String(perRow)}
+                      onValueChange={(v) => setPerRow(v === '2' ? 2 : 1)}
+                      aria-labelledby="label-per-row-label"
+                      className="grid h-9 grid-cols-2 gap-1"
+                    >
+                      {(['1', '2'] as const).map((n) => (
+                        <label
+                          key={n}
+                          htmlFor={`label-per-row-${n}`}
+                          className={`flex cursor-pointer items-center justify-center rounded-md border text-sm font-semibold transition-colors ${
+                            String(perRow) === n ? 'border-primary bg-primary/5 text-primary' : 'bg-background hover:bg-muted/50'
+                          }`}
+                        >
+                          <RadioGroupItem value={n} id={`label-per-row-${n}`} className="sr-only" />
+                          {n}
+                        </label>
+                      ))}
+                    </RadioGroup>
+                  </div>
+                  {perRow === 2 && (
+                    <div className="space-y-1">
+                      <Label htmlFor="label-gap" className="text-[11px] text-muted-foreground">
+                        Gap between labels (mm)
+                      </Label>
+                      <Input
+                        id="label-gap"
+                        type="number"
+                        inputMode="decimal"
+                        step="0.5"
+                        min={GAP_LIMITS.min}
+                        max={GAP_LIMITS.max}
+                        value={gapText}
+                        onChange={(e) => applyGap(e.target.value)}
+                        className="h-9 font-mono"
+                        aria-invalid={gapError !== null}
+                      />
+                    </div>
+                  )}
+                </div>
+                {rollError ? (
+                  <p className="text-xs text-destructive" role="alert">{rollError}</p>
                 ) : (
-                  <p className="text-[11px] text-muted-foreground">
-                    In the print dialog pick the same paper size (or your label printer&apos;s
-                    {' '}{formatLabelSize(labelSize)} stock), margins None, scale 100%.
-                  </p>
+                  <div className="space-y-1 text-[11px] text-muted-foreground">
+                    <p>
+                      Page size:{' '}
+                      <strong className="font-mono text-foreground">
+                        {formatMm(pageSize.widthMm)} × {formatMm(pageSize.heightMm)} mm
+                      </strong>
+                      {twoUp && (
+                        <>
+                          {' '}({formatMm(labelSize.widthMm)} + {formatMm(gapMm)} + {formatMm(labelSize.widthMm)} mm)
+                        </>
+                      )}
+                    </p>
+                    <p>
+                      In the print dialog: paper size {formatMm(pageSize.widthMm)} × {formatMm(pageSize.heightMm)} mm
+                      {twoUp && ' (the driver’s 2UP size)'}, margins None, scale 100%, pages per sheet 1, headers and
+                      footers off.
+                    </p>
+                  </div>
                 )}
                 {!sizeError && !sameLabelSize(labelSize, savedSize) && (
                   <Button
@@ -496,8 +669,17 @@ export function LabelsPrintView({
                 </div>
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">Total Labels to Print:</span>
-                  <span className="font-semibold text-primary">{flattenedLabels.length}</span>
+                  <span className="font-semibold text-primary">{queueRows.total}</span>
                 </div>
+                {queueRows.extra > 0 && (
+                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{describeLabelTotal(queueRows)}</p>
+                )}
+                {twoUp && queueRows.total > 0 && (
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>Rows (pages), 2 per row:</span>
+                    <span>{queueRows.rows.length}</span>
+                  </div>
+                )}
                 {layout === 'a4' && (
                   <div className="flex justify-between text-xs text-muted-foreground">
                     <span>A4 Sheets Required:</span>
@@ -652,8 +834,16 @@ export function LabelsPrintView({
                         size="sm"
                         onClick={() => handlePrintOne(product)}
                         className="mr-1 h-8 gap-1 text-xs"
-                        title="Print just one label for this part (good for test prints)"
-                        aria-label={`Print one label for ${product.partNumber}`}
+                        title={
+                          twoUp
+                            ? 'Print one row for this part: 2 labels, so no sticker is left blank (good for test prints)'
+                            : 'Print just one label for this part (good for test prints)'
+                        }
+                        aria-label={
+                          twoUp
+                            ? `Print one row (2 labels) for ${product.partNumber}`
+                            : `Print one label for ${product.partNumber}`
+                        }
                       >
                         <Printer className="h-3.5 w-3.5" />
                         Print 1
@@ -681,13 +871,57 @@ export function LabelsPrintView({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-primary" />
-                Live Print Preview ({layout === 'thermal' ? `${formatLabelSize(labelSize)} Thermal` : '38.1 × 21.2 mm A4'})
+                Live Print Preview (
+                {layout === 'thermal'
+                  ? `${formatLabelSize(labelSize)} Thermal${twoUp ? ', 2 per row' : ''}`
+                  : '38.1 × 21.2 mm A4'}
+                )
               </h3>
               <span className="text-xs text-muted-foreground">
-                Showing sample from {flattenedLabels.length} total labels
+                Showing sample from {queueRows.total} total labels
               </span>
             </div>
 
+            {twoUp ? (
+              <div className="flex flex-col items-center gap-3 overflow-x-auto rounded-lg border border-dashed bg-muted/30 p-4">
+                {queueRows.rows.slice(0, 5).map((row, r) => (
+                  <div
+                    key={r}
+                    className="flex shrink-0 rounded bg-muted-foreground/15 shadow-md"
+                    style={{ columnGap: `${gapMm}mm` }}
+                  >
+                    {row.map((product, c) => {
+                      const isExtra = queueRows.extra > 0 && r === queueRows.rows.length - 1 && c >= row.length - queueRows.extra;
+                      return (
+                        <div
+                          key={c}
+                          className={`relative bg-white ${isExtra ? 'ring-2 ring-amber-400' : ''}`}
+                          title={isExtra ? 'Extra copy so the last row has no blank sticker' : undefined}
+                        >
+                          <BarcodeLabelItem
+                            product={product}
+                            shopName={shopName}
+                            showPrice={showPrice}
+                            showSupplier={showSupplier}
+                            layout="thermal"
+                            size={labelSize}
+                            insetMm={TWO_UP_INSET_MM}
+                          />
+                          {isExtra && (
+                            <span className="absolute right-0.5 top-0.5 rounded bg-amber-400 px-1 text-[9px] font-semibold text-black">
+                              extra
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+                {queueRows.rows.length > 5 && (
+                  <div className="text-xs text-muted-foreground">+ {queueRows.rows.length - 5} more rows</div>
+                )}
+              </div>
+            ) : (
             <div className="flex flex-wrap gap-4 p-4 rounded-lg bg-muted/30 border border-dashed justify-center overflow-x-auto">
               {flattenedLabels.slice(0, 10).map((product, idx) => (
                 <div key={idx} className="shrink-0 bg-white shadow-md rounded">
@@ -707,6 +941,7 @@ export function LabelsPrintView({
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
       </div>
@@ -715,7 +950,26 @@ export function LabelsPrintView({
       {isClient &&
         createPortal(
           <div className="print-only-container">
-            {layout === 'thermal' ? (
+            {twoUp ? (
+              <div>
+                {printRows.rows.map((row, r) => (
+                  <div key={r} className="label-row">
+                    {row.map((product, c) => (
+                      <BarcodeLabelItem
+                        key={c}
+                        product={product}
+                        shopName={shopName}
+                        showPrice={showPrice}
+                        showSupplier={showSupplier}
+                        layout="thermal"
+                        size={labelSize}
+                        insetMm={TWO_UP_INSET_MM}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : layout === 'thermal' ? (
               <div>
                 {printLabels.map((product, idx) => (
                   <BarcodeLabelItem
